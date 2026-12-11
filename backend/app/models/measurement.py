@@ -70,6 +70,8 @@ class Psidata(Base):
 
     # --- Расчётные параметры (см. psidata_map_table; F — точность настройки в ppm) ---
     f: Mapped[float] = mapped_column("F", Float, default=0.0)
+    fs_ppm: Mapped[float] = mapped_column("Fs_Ppm", Float, default=0.0)  # CSV: Fs_ppm
+    fl_ppm: Mapped[float] = mapped_column("FL_Ppm", Float, default=0.0)  # CSV: Fl_ppm
     fmax: Mapped[float] = mapped_column("Fmax", Float, default=0.0)
     fmin: Mapped[float] = mapped_column("Fmin", Float, default=0.0)
     fptp: Mapped[float] = mapped_column("Fptp", Float, default=0.0)

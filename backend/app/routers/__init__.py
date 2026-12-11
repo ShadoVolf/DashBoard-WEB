@@ -1,5 +1,5 @@
 """REST-роутеры."""
 
-from . import auth, health, specs
+from . import auth, health, specs, stats, tchx
 
-__all__ = ["auth", "health", "specs"]
+__all__ = ["auth", "health", "specs", "stats", "tchx"]

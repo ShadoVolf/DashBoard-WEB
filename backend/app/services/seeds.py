@@ -17,6 +17,7 @@ from ..models import (
     Documentation,
     Korpus,
     ProfileData,
+    Psidata,
     ResonatorType,
     SpcMap,
     Specification,
@@ -244,6 +245,12 @@ def seed_if_empty(session: Session) -> dict:
         for slug, section, title, content in _DOC_ARTICLES:
             session.add(Documentation(section=section, title=title, slug=slug, content=content, sort_order=1))
             created["docs"] += 1
+
+    if session.query(Psidata).count() == 0:
+        from . import seed_measurements
+
+        created["synthetic_measurements"] = seed_measurements.seed_synthetic_batches(session)
+        created["csv_measurements"] = seed_measurements.seed_csv_resonators(session)
 
     session.commit()
     log.info("Сиды применены: %s", created)

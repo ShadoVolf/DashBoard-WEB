@@ -96,9 +96,9 @@ docker/             Dockerfile, nginx.conf, docker-compose.yml
 
 | Issue | Задача | Статус | Зависит от |
 |---|---|---|---|
-| [#9](https://github.com/ShadoVolf/DashBoard-WEB/issues/9) | Сервис статистики (backend) | ⬜ | #4 |
-| [#10](https://github.com/ShadoVolf/DashBoard-WEB/issues/10) | StatDashboard (frontend) | ⬜ | #6, #9 |
-| [#11](https://github.com/ShadoVolf/DashBoard-WEB/issues/11) | Мат-движок ТЧХ: аппроксимация, скачки, экстремумы (backend) | ⬜ | #4 |
+| [#9](https://github.com/ShadoVolf/DashBoard-WEB/issues/9) | Сервис статистики (backend) | ✅ | #4 |
+| [#10](https://github.com/ShadoVolf/DashBoard-WEB/issues/10) | StatDashboard (frontend) | ✅ | #6, #9 |
+| [#11](https://github.com/ShadoVolf/DashBoard-WEB/issues/11) | Мат-движок ТЧХ: аппроксимация, скачки, экстремумы (backend) | ✅ | #4 |
 
 Шаги: 3.1 — порт Statistik: N, мин/макс, среднее, медиана, СКО, выход годных, брак по нормам, выбросы 1.5×IQR, KDE по Сильверману, групповые сводки, CSV (#9); 3.2 — перенос StatDashboard: фильтры номенклатуры/партий/слотов, карточки метрик, кривые плотности с границами норм (#10); 3.3 — вынесенный мат-движок: МНК-полином 2–5, монотонность, Jump+/Jump−, Tmax/Tmin по всем параметрам ТЧХ; проверка на `debug_data_before_mask.csv` (50 резонаторов) против mathEngine.ts (#11).
 **Результат этапа (веха M2):** главные расчётные сценарии работают на реальных данных; числа сверены с DashBoard_New.
@@ -107,7 +107,7 @@ docker/             Dockerfile, nginx.conf, docker-compose.yml
 
 | Issue | Задача | Статус | Зависит от |
 |---|---|---|---|
-| [#12](https://github.com/ShadoVolf/DashBoard-WEB/issues/12) | ResonatorGraphView + ChartSvg (frontend) | ⬜ | #6, #11 |
+| [#12](https://github.com/ShadoVolf/DashBoard-WEB/issues/12) | ResonatorGraphView + ChartSvg (frontend) | ✅ | #6, #11 |
 
 Шаги: отрисовка ТЧХ и аппроксимации на SVG, отметки скачков и экстремумов, таблица метрик, выбор степени полинома.
 **Результат этапа:** графики совпадают с dasboard_ts на том же наборе данных.
@@ -224,6 +224,10 @@ docker/             Dockerfile, nginx.conf, docker-compose.yml
 | 2026-12-11 | #6 | LoginModal (вход по паролю/штрихкоду через /api/auth, комбобокс из /api/auth/users) и TopMenuBar из dasboard_ts; контейнеры AssistantDrawer/ConsoleDrawer; восстановление сессии через /api/auth/me; оболочка с меню модулей | ✅ |
 | 2026-12-11 | #7 | Сервис спецификаций: CRUD, клонирование (create_spec с base_from), корзина — снимок JSON в specification_trash + флаг Deleted, восстановление, журнал specification_log с diff "{col}: {old} -> {new}", нормализация названий (порт RoketBot/spec_resolver.py: транслитерация Р↔P/К↔K/М↔M, запятая/точка/дефис эквивалентны) в поиске и GET по имени | ✅ |
 | 2026-12-11 | #8 | SpecEditorView: таблица спецификаций с поиском, карточка редактирования (Основное / Допуска и нормы Fr/Fs/FL/R/C0/C1/L1/Q+Mono/RcRb / Параметры ТЧХ / Опции вывода), вкладка журнала из /api/spec-log, корзина и восстановление через UI; CRUD через /api/specs (create/update/clone/trash/restore по ID); веха M1 достигнута (#1–#6 ✅) | ✅ |
+| 2026-12-11 | #11 | Мат-движок ТЧХ: полный порт mathEngine.ts → math_engine.py — МНК-полином 2–5 (нормальные уравнения + Гаусс с частичным выбором, центрирование x), монотонность (max-отклонение от полинома на [A,B], исключение краёв), Jump+/Jump− (перпендикулярное расстояние (y−P(x))/√(1+P′(x)²)), экстремумы Tmax/Tmin с шагом 0.05/0.25, KDE по Сильверману, статистика слота 1.5×IQR; эталон сгенерирован оригинальным mathEngine.ts через node (backend/tools/gen_tchx_reference.mjs) на debug_data_before_mask.csv — 43 кейса pytest сошлись с rel_tol 1e-9 | ✅ |
+| 2026-12-11 | #9 | Сервис статистики: POST /api/stats/describe (N, мин/макс, среднее, медиана, СКО, брак по нормам, выбросы 1.5×IQR, выход годных), POST /api/stats/summary (групповые сводки по слотам/МСК + KDE-кривые 160 точек + нормы спецификации), GET /api/stats/export.csv (BOM + «;»), GET /api/measurements/batches (партии МСК с датой/количеством/слотами); сиды измерений — 226 синтетических (порт buildSeededMeasurements) + 48 реальных из debug_data_before_mask.csv (порт loadDebugCsvResonators, партии «CSV-debug-mask»); Psidata + Fs_Ppm/FL_Ppm (миграция f7d406050471) | ✅ |
+| 2026-12-11 | #10 | StatDashboard: фильтры номенклатуры (тип/номинал/поиск/спецификация), выбор партий МСК (поиск, «последние N», добавленные), слоты измерений, параметр анализа Fr/Fs/FL/R/C0/C1/L1/Q, очистка 1.5×IQR и режим «без ёмкости»; кривые плотности KDE с границами норм на ChartSvg, таблица результатов, экспорт CSV с сервера; расчёт полностью на backend (/api/stats/summary), сводка по CSV-партии совпала с эталоном mathEngine.ts (44 после очистки, 100% годных) | ✅ |
+| 2026-12-11 | #12 | ResonatorGraphView + ChartSvg: ТЧХ и аппроксимация на SVG (до 6 резонаторов), отметки границ [A,B], выбор параметра кривой (F/FL/R/Q/C0/Cq/L/Rb), степени полинома 2–5 и интервала; метрики МНК — таблица Монотонность/T(Mono)/Jump(±)/T(±)/Tmax/Tmin; кривые из psidatatemp, расчёт на backend (/api/tchx/resonators, /api/tchx/curves, /api/tchx/analyze); реальные данные партии CSV-debug-mask; веха M2 достигнута (#7–#12 ✅) | ✅ |
 
 ## 10. Ссылки
 

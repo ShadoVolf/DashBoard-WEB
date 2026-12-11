@@ -1,0 +1,225 @@
+# DashBoard-WEB — план разработки
+
+> Веб-аналог инженерного комплекса **MORION RESONATORS** ([DashBoard_New](https://github.com/ShadoVolf/DashBoard_New), ветка `Main_current_work`) с веб-интерфейсом в архитектуре [RoketBot](https://github.com/ShadoVolf/RoketBot) и дизайном [dasboard_ts](https://github.com/ShadoVolf/dasboard_ts).
+
+Версия плана: 1.0 · Дата: 2026-12-11
+Каждая задача привязана к GitHub Issue в этом репозитории. Статус выполнения отмечается **в этом файле** (разделы 4 и 9).
+
+---
+
+## 1. Роли исходных репозиториев
+
+| Репозиторий | Технологии | Роль в проекте | Что берём |
+|---|---|---|---|
+| [DashBoard_New](https://github.com/ShadoVolf/DashBoard_New) | Python, DearPyGui, MySQL | **Функциональный эталон** | Бизнес-логику и алгоритмы: статистика (Statistik), ТЧХ (ResonatorGraph), архив (Archive_View), спецификации (SpecEditor), протоколы (Protocol_Manager, PSI_Specification), пары (Resonator_Pairs), измерения (FrequencyMeasure, RT, Virtual_Measure, Temperature_Measure), ассистент (Assistant); модель данных MySQL |
+| [RoketBot](https://github.com/ShadoVolf/RoketBot) | Python, FastAPI, SQLAlchemy | **Архитектура веб-слоя** | Паттерн `webapp.py` (REST API + WebSocket + сессии/middleware), `auth_service.py` (вход по БД + фолбэк по паролю из .env), SQLite-фолбэк при недоступном MySQL, `llm_client.py`/`ai_parser.py`/`chat_parser.py`, `protocol_service.py`+`pdf_render.py` (reportlab/QR), Dockerfile, компоновка сервисного слоя |
+| [dasboard_ts](https://github.com/ShadoVolf/dasboard_ts) | React 19, TypeScript, Vite, Tailwind 4 | **Дизайн и UI-прототип** | Все компоненты (LoginModal, TopMenuBar, AssistantDrawer, ConsoleDrawer, ChartSvg) и модули (StatDashboard, ResonatorGraphView, ArchiveView, SpecEditorView, ProtocolManagerView, ResonatorPairsView, MeasurementsView, DocumentationView); `mathEngine.ts` — референс для проверки портированных алгоритмов; `mockDatabase.ts` — dev-сиды |
+| **DashBoard-WEB** (этот репозиторий) | — | **Целевой продукт** | — |
+
+## 2. Целевая архитектура и стек
+
+```
+frontend/   React 19 + TypeScript + Vite + Tailwind 4      (дизайн — dasboard_ts)
+    │  REST /api/* + WebSocket (диалог ассистента), сессия в cookie
+backend/    Python 3.12 + FastAPI + SQLAlchemy 2.0 + Alembic (паттерн — RoketBot webapp.py)
+    │       сервисы: auth · specs · stats · graph · archive · protocols · pairs · measure · assistant · docs
+    │  PyMySQL ──────────┐
+mysql:8  ◄──────────────┘   (+ автоматический SQLite-фолбэк, как в RoketBot)
+LLM (OpenAI-совместимый API / LM Studio) — nl_query ассистента (порт llm_client.py)
+docker-compose: backend + mysql:8 + nginx(frontend)   ·   CI: GitHub Actions (ruff, pytest, tsc, vite build)
+```
+
+Структура каталогов:
+
+```
+backend/            FastAPI-приложение
+  app/main.py       app/config.py   app/db.py
+  app/models/       ORM-модели (issue #4)
+  app/services/     бизнес-логика (порты из DashBoard_New)
+  app/routers/      REST-эндпоинты
+  tests/
+frontend/           React-приложение (каркас из dasboard_ts)
+  src/components/   LoginModal, TopMenuBar, AssistantDrawer, ConsoleDrawer, ChartSvg
+  src/modules/      8 модулей-вкладок
+  src/types/        src/utils/    src/api/
+docs/               документация
+docker/             Dockerfile, nginx.conf, docker-compose.yml
+.github/workflows/  CI
+```
+
+## 3. Легенда отметок о выполнении
+
+| Отметка | Значение |
+|---|---|
+| ⬜ | Не начато |
+| 🚧 | В работе (ветка `feature/issue-N-*`, PR открыт) |
+| ✅ | Выполнено (issue закрыт, изменения в `main`) |
+| ⏸ | Отложено |
+
+Правило: issue закрыт → его строка в таблице этапа (раздел 4) переводится в ✅, и в журнал (раздел 9) добавляется запись с датой и кратким итогом.
+
+## 4. Этапы и задачи (Issues)
+
+### Этап 0 — Инфраструктура
+
+| Issue | Задача | Статус | Зависит от |
+|---|---|---|---|
+| [#1](https://github.com/ShadoVolf/DashBoard-WEB/issues/1) | Каркас репозитория: структура, README, CI | ⬜ | — |
+| [#2](https://github.com/ShadoVolf/DashBoard-WEB/issues/2) | Backend-каркас: FastAPI + SQLAlchemy + SQLite-фолбэк | ⬜ | #1 |
+| [#3](https://github.com/ShadoVolf/DashBoard-WEB/issues/3) | Frontend-каркас: Vite + React 19 + TS + Tailwind 4 | ⬜ | #1 |
+
+Шаги: 0.1 — структура каталогов, README со ссылками на источники, .gitignore, .env.example, CI-пайплайн (#1); 0.2 — FastAPI-приложение с `/api/health`, config.py из .env, SQLAlchemy-движок с фолбэком MySQL→SQLite по образцу RoketBot (#2); 0.3 — перенос сборочного каркаса и дизайн-токенов dasboard_ts, типы `morion.ts`, App-shell с мульти-вкладками (#3).
+**Результат этапа:** «зелёный» CI, обе половины приложения поднимаются и стыкуются по `/api/health`.
+
+### Этап 1 — Ядро: данные, авторизация, оболочка
+
+| Issue | Задача | Статус | Зависит от |
+|---|---|---|---|
+| [#4](https://github.com/ShadoVolf/DashBoard-WEB/issues/4) | Схема БД и ORM-модели + сиды | ⬜ | #2 |
+| [#5](https://github.com/ShadoVolf/DashBoard-WEB/issues/5) | Сервис авторизации и сессии | ⬜ | #4 |
+| [#6](https://github.com/ShadoVolf/DashBoard-WEB/issues/6) | UI входа и оболочка приложения (LoginModal, TopMenuBar) | ⬜ | #3, #5 |
+
+Шаги: 1.1 — ORM-модели всех таблиц (users, specification+нормы, spec_log, измерения, temperatureprofile/profiledata, protocols, pairs, documentation) с Alembic и сидами; поля сверяются с реальными таблицами DashBoard_New (#4); 1.2 — auth-сервис: вход по логину/паролю (bcrypt) и по штрихкоду, сессионные cookie, фолбэк `WEB_UI_PASSWORD` по образцу RoketBot (#5); 1.3 — дизайн-перенос LoginModal и TopMenuBar из dasboard_ts, контейнеры AssistantDrawer/ConsoleDrawer (#6).
+**Результат этапа (веха M1):** пользователь входит в систему и видит оболочку приложения с меню модулей.
+
+### Этап 2 — Спецификации
+
+| Issue | Задача | Статус | Зависит от |
+|---|---|---|---|
+| [#7](https://github.com/ShadoVolf/DashBoard-WEB/issues/7) | Сервис спецификаций (backend) | ⬜ | #4 |
+| [#8](https://github.com/ShadoVolf/DashBoard-WEB/issues/8) | SpecEditorView (frontend) | ⬜ | #6, #7 |
+
+Шаги: 2.1 — CRUD + клонирование + корзина (мягкое удаление/восстановление) + журнал `spec_log` + нормализация названий (порт `spec_resolver.py` из RoketBot) (#7); 2.2 — таблица и карточка редактирования со всеми нормами Fr/Fs/FL/R/C0/C1/L1/Q, журнал в UI (#8).
+**Результат этапа:** полный жизненный цикл спецификации через UI, как в DashBoard_New/SpecEditor.
+
+### Этап 3 — Статистика и мат-движок ТЧХ
+
+| Issue | Задача | Статус | Зависит от |
+|---|---|---|---|
+| [#9](https://github.com/ShadoVolf/DashBoard-WEB/issues/9) | Сервис статистики (backend) | ⬜ | #4 |
+| [#10](https://github.com/ShadoVolf/DashBoard-WEB/issues/10) | StatDashboard (frontend) | ⬜ | #6, #9 |
+| [#11](https://github.com/ShadoVolf/DashBoard-WEB/issues/11) | Мат-движок ТЧХ: аппроксимация, скачки, экстремумы (backend) | ⬜ | #4 |
+
+Шаги: 3.1 — порт Statistik: N, мин/макс, среднее, медиана, СКО, выход годных, брак по нормам, выбросы 1.5×IQR, KDE по Сильверману, групповые сводки, CSV (#9); 3.2 — перенос StatDashboard: фильтры номенклатуры/партий/слотов, карточки метрик, кривые плотности с границами норм (#10); 3.3 — вынесенный мат-движок: МНК-полином 2–5, монотонность, Jump+/Jump−, Tmax/Tmin по всем параметрам ТЧХ; проверка на `debug_data_before_mask.csv` (50 резонаторов) против mathEngine.ts (#11).
+**Результат этапа (веха M2):** главные расчётные сценарии работают на реальных данных; числа сверены с DashBoard_New.
+
+### Этап 4 — Графики резонаторов
+
+| Issue | Задача | Статус | Зависит от |
+|---|---|---|---|
+| [#12](https://github.com/ShadoVolf/DashBoard-WEB/issues/12) | ResonatorGraphView + ChartSvg (frontend) | ⬜ | #6, #11 |
+
+Шаги: отрисовка ТЧХ и аппроксимации на SVG, отметки скачков и экстремумов, таблица метрик, выбор степени полинома.
+**Результат этапа:** графики совпадают с dasboard_ts на том же наборе данных.
+
+### Этап 5 — Архив БД
+
+| Issue | Задача | Статус | Зависит от |
+|---|---|---|---|
+| [#13](https://github.com/ShadoVolf/DashBoard-WEB/issues/13) | Сервис архива (backend) | ⬜ | #4 |
+| [#14](https://github.com/ShadoVolf/DashBoard-WEB/issues/14) | ArchiveView (frontend) | ⬜ | #6, #13 |
+
+Шаги: 5.1 — каскадный фильтр Источник → Тип → Спецификация → МСК → Дата, поиск по номерам, температурные таблицы, экспорт CSV, журнал действий (#13); 5.2 — каскадные фильтры с ленивой загрузкой, таблица с пагинацией, модальное окно темп. таблицы (#14).
+**Результат этапа:** сценарий «фильтр → поиск → просмотр → экспорт» на реальных данных.
+
+### Этап 6 — Протоколы и пары
+
+| Issue | Задача | Статус | Зависит от |
+|---|---|---|---|
+| [#15](https://github.com/ShadoVolf/DashBoard-WEB/issues/15) | Сервис протоколов и PDF (backend) | ⬜ | #7 |
+| [#16](https://github.com/ShadoVolf/DashBoard-WEB/issues/16) | ProtocolManagerView (frontend) | ⬜ | #6, #15 |
+| [#17](https://github.com/ShadoVolf/DashBoard-WEB/issues/17) | Сервис подбора пар резонаторов (backend) | ⬜ | #9 |
+| [#18](https://github.com/ShadoVolf/DashBoard-WEB/issues/18) | ResonatorPairsView (frontend) | ⬜ | #6, #17 |
+
+Шаги: 6.1 — формирование протокола/паспорта ПСИ по МСК и диапазону номеров, PDF (reportlab + matplotlib + QR по образцу RoketBot/pdf_render.py), архив протоколов (#15); 6.2 — печатная форма в браузере (`@media print`) и архив протоколов в UI (#16); 6.3 — матричный алгоритм подбора пар по F1−F2 (целевая ΔF) и |R1−R2|, режимы min_diff/max_count (#17); 6.4 — настройка подбора и таблица пар (#18).
+**Результат этапа (веха M3):** протокол с QR и графиком скачивается как PDF; пары формируются из реальных измерений.
+
+### Этап 7 — Измерения
+
+| Issue | Задача | Статус | Зависит от |
+|---|---|---|---|
+| [#19](https://github.com/ShadoVolf/DashBoard-WEB/issues/19) | Сервисы измерений: Ч3-85/6, РТ-стенд, виртуальный замер, профили (backend) | ⬜ | #4 |
+| [#20](https://github.com/ShadoVolf/DashBoard-WEB/issues/20) | MeasurementsView (frontend) | ⬜ | #6, #19 |
+
+Шаги: 7.1 — расчётный движок Ч3-85/6 (to_ppm, невязки, монотонность, выбросы), стенд РТ (iMax/iUst/uUst1/dfTime1Ppm), виртуальный замер, температурные профили и коррекция выбросов (#19); 7.2 — четыре вкладки измерений в UI (#20).
+
+### Этап 8 — Ассистент, консоль, документация
+
+| Issue | Задача | Статус | Зависит от |
+|---|---|---|---|
+| [#21](https://github.com/ShadoVolf/DashBoard-WEB/issues/21) | Ассистент: команды + LLM, консоль операций | ⬜ | #5, #9, #15 |
+| [#22](https://github.com/ShadoVolf/DashBoard-WEB/issues/22) | Документация в приложении (DocumentationView) | ⬜ | #4, #6 |
+
+Шаги: 8.1 — детерминированный командный маршрутизатор (порт chat_parser.py) + nl_query через LLM (порт ai_parser.py/llm_client.py), WebSocket-диалог, AssistantDrawer и ConsoleDrawer с журналом операций (#21); 8.2 — статьи из таблиц `documentation`/`documentation_image`: дерево разделов, поиск, картинки (#22).
+**Результат этапа (веха M4):** ассистент отвечает точными командами без LLM и свободными формулировками через LLM; справка доступна из приложения.
+
+### Этап 9 — Релиз
+
+| Issue | Задача | Статус | Зависит от |
+|---|---|---|---|
+| [#23](https://github.com/ShadoVolf/DashBoard-WEB/issues/23) | Docker Compose и деплой | ⬜ | #6 |
+| [#24](https://github.com/ShadoVolf/DashBoard-WEB/issues/24) | Приёмка v0.1.0 и релиз | ⬜ | все выше |
+
+Шаги: 9.1 — docker-compose (backend + mysql:8 + nginx), .env.example, README запуска (#23); 9.2 — E2E-сценарии всех модулей, сверка чисел с DashBoard_New на общем наборе данных, тег `v0.1.0`, Release Notes (#24).
+**Результат этапа (веха M5):** `docker compose up` поднимает систему с нуля; релиз v0.1.0 опубликован.
+
+## 5. Граф зависимостей
+
+```
+#1 → #2 → #4 → #5 ─┐
+      │             ├→ #6 ─┬→ #8   → (M1)
+      └→ #3 ────────┘      ├→ #10, #12, #14, #16, #18, #20
+   #4 → #7 ─────→ #8, #15  ├→ #21 (ассистент)
+   #4 → #9 ─────→ #10, #17, #21
+   #4 → #11 ────→ #12
+   #4 → #13 ────→ #14
+   #4 → #19 ────→ #20
+   #4 → #22
+   #7 → #15 ────→ #16, #21
+   все ─────────→ #23 → #24
+```
+
+Параллельные треки: после M1 backend-задачи (#9, #11, #13, #19) и frontend-задачи ведутся параллельно; внутри этапа 6 цепочка #15→#16 и #17→#18 независимы друг от друга.
+
+## 6. Вехи
+
+| Веха | Содержит | Признак готовности |
+|---|---|---|
+| M1 — Ядро | #1–#6 | Вход по паролю/штрихкоду, оболочка с меню модулей |
+| M2 — Расчёты | #7–#12 | Спецификации редактируются; статистика и ТЧХ сверены с DashBoard_New |
+| M3 — Архив, протоколы, пары | #13–#18 | Архив ищет и экспортирует; PDF-протокол с QR; пары строятся |
+| M4 — Измерения и ассистент | #19–#22 | Четыре расчётных сценария; ассистент с LLM; справка |
+| M5 — Релиз | #23–#24 | `docker compose up` с нуля; тег v0.1.0 |
+
+## 7. Риски и их снятие
+
+| Риск | Снятие |
+|---|---|
+| Расхождение портированных алгоритмов с DashBoard_New | Каждая расчётная задача (#9, #11, #17, #19) проверяется pytest'ом против эталонных чисел и/или mathEngine.ts на общем тестовом наборе |
+| Нет доступа к боевому MySQL во время разработки | SQLite-фолбэк (паттерн RoketBot) + dev-сиды из mockDatabase.ts; MySQL только в compose и на приёмке |
+| Дизайн «уплывает» от dasboard_ts | Переносим index.css-токены и компоненты напрямую, не переписывая; сверка по скриншотам в PR |
+| LLM-зависимость ассистента | Точные команды работают полностью без LLM; LLM — только фолбэк nl_query, модель и endpoint настраиваются в .env |
+| Шрифты и PDF на сервере | Шрифты берём из репозиториев (fonts/ в DashBoard_New и RoketBot), упаковать в образ backend'а |
+
+## 8. Как работать с планом (workflow)
+
+1. Взять issue из готового к работе этапа (зависимости закрыты).
+2. Перевести его строку в разделе 4 в 🚧, завести ветку `feature/issue-N-кратко`.
+3. PR с описанием и фразой `closes #N` — после merge issue закроется автоматически.
+4. Закрытый issue → ✅ в разделе 4 + запись в журнале (раздел 9) с датой.
+5. Веху считать достигнутой, когда все её issues ✅.
+
+## 9. Отметки о выполнении (журнал)
+
+| Дата | Issue | Что сделано | Статус |
+|---|---|---|---|
+| 2026-12-11 | — | Проанализированы 4 репозитория-источника (структура, стек, README, схема БД, прототипы); определена архитектура | ✅ |
+| 2026-12-11 | #1–#24 | Созданы 16 labels (10 фаз + 6 областей) и 24 issues с чек-листами, критериями приёмки и зависимостями | ✅ |
+| 2026-12-11 | — | Составлен и закоммичен этот план (PLAN.md) | ✅ |
+
+## 10. Ссылки
+
+- Функциональный эталон: https://github.com/ShadoVolf/DashBoard_New (ветка `Main_current_work`)
+- Архитектура веб-слоя: https://github.com/ShadoVolf/RoketBot
+- Дизайн/UI-прототип: https://github.com/ShadoVolf/dasboard_ts
+- Issues: https://github.com/ShadoVolf/DashBoard-WEB/issues

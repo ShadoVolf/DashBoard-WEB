@@ -64,9 +64,9 @@ docker/             Dockerfile, nginx.conf, docker-compose.yml
 
 | Issue | Задача | Статус | Зависит от |
 |---|---|---|---|
-| [#1](https://github.com/ShadoVolf/DashBoard-WEB/issues/1) | Каркас репозитория: структура, README, CI | ⬜ | — |
-| [#2](https://github.com/ShadoVolf/DashBoard-WEB/issues/2) | Backend-каркас: FastAPI + SQLAlchemy + SQLite-фолбэк | ⬜ | #1 |
-| [#3](https://github.com/ShadoVolf/DashBoard-WEB/issues/3) | Frontend-каркас: Vite + React 19 + TS + Tailwind 4 | ⬜ | #1 |
+| [#1](https://github.com/ShadoVolf/DashBoard-WEB/issues/1) | Каркас репозитория: структура, README, CI | ✅ | — |
+| [#2](https://github.com/ShadoVolf/DashBoard-WEB/issues/2) | Backend-каркас: FastAPI + SQLAlchemy + SQLite-фолбэк | ✅ | #1 |
+| [#3](https://github.com/ShadoVolf/DashBoard-WEB/issues/3) | Frontend-каркас: Vite + React 19 + TS + Tailwind 4 | ✅ | #1 |
 
 Шаги: 0.1 — структура каталогов, README со ссылками на источники, .gitignore, .env.example, CI-пайплайн (#1); 0.2 — FastAPI-приложение с `/api/health`, config.py из .env, SQLAlchemy-движок с фолбэком MySQL→SQLite по образцу RoketBot (#2); 0.3 — перенос сборочного каркаса и дизайн-токенов dasboard_ts, типы `morion.ts`, App-shell с мульти-вкладками (#3).
 **Результат этапа:** «зелёный» CI, обе половины приложения поднимаются и стыкуются по `/api/health`.
@@ -75,9 +75,9 @@ docker/             Dockerfile, nginx.conf, docker-compose.yml
 
 | Issue | Задача | Статус | Зависит от |
 |---|---|---|---|
-| [#4](https://github.com/ShadoVolf/DashBoard-WEB/issues/4) | Схема БД и ORM-модели + сиды | ⬜ | #2 |
-| [#5](https://github.com/ShadoVolf/DashBoard-WEB/issues/5) | Сервис авторизации и сессии | ⬜ | #4 |
-| [#6](https://github.com/ShadoVolf/DashBoard-WEB/issues/6) | UI входа и оболочка приложения (LoginModal, TopMenuBar) | ⬜ | #3, #5 |
+| [#4](https://github.com/ShadoVolf/DashBoard-WEB/issues/4) | Схема БД и ORM-модели + сиды | ✅ | #2 |
+| [#5](https://github.com/ShadoVolf/DashBoard-WEB/issues/5) | Сервис авторизации и сессии | ✅ | #4 |
+| [#6](https://github.com/ShadoVolf/DashBoard-WEB/issues/6) | UI входа и оболочка приложения (LoginModal, TopMenuBar) | ✅ | #3, #5 |
 
 Шаги: 1.1 — ORM-модели всех таблиц (users, specification+нормы, spec_log, измерения, temperatureprofile/profiledata, protocols, pairs, documentation) с Alembic и сидами; поля сверяются с реальными таблицами DashBoard_New (#4); 1.2 — auth-сервис: вход по логину/паролю (bcrypt) и по штрихкоду, сессионные cookie, фолбэк `WEB_UI_PASSWORD` по образцу RoketBot (#5); 1.3 — дизайн-перенос LoginModal и TopMenuBar из dasboard_ts, контейнеры AssistantDrawer/ConsoleDrawer (#6).
 **Результат этапа (веха M1):** пользователь входит в систему и видит оболочку приложения с меню модулей.
@@ -86,8 +86,8 @@ docker/             Dockerfile, nginx.conf, docker-compose.yml
 
 | Issue | Задача | Статус | Зависит от |
 |---|---|---|---|
-| [#7](https://github.com/ShadoVolf/DashBoard-WEB/issues/7) | Сервис спецификаций (backend) | ⬜ | #4 |
-| [#8](https://github.com/ShadoVolf/DashBoard-WEB/issues/8) | SpecEditorView (frontend) | ⬜ | #6, #7 |
+| [#7](https://github.com/ShadoVolf/DashBoard-WEB/issues/7) | Сервис спецификаций (backend) | ✅ | #4 |
+| [#8](https://github.com/ShadoVolf/DashBoard-WEB/issues/8) | SpecEditorView (frontend) | ✅ | #6, #7 |
 
 Шаги: 2.1 — CRUD + клонирование + корзина (мягкое удаление/восстановление) + журнал `spec_log` + нормализация названий (порт `spec_resolver.py` из RoketBot) (#7); 2.2 — таблица и карточка редактирования со всеми нормами Fr/Fs/FL/R/C0/C1/L1/Q, журнал в UI (#8).
 **Результат этапа:** полный жизненный цикл спецификации через UI, как в DashBoard_New/SpecEditor.
@@ -216,6 +216,14 @@ docker/             Dockerfile, nginx.conf, docker-compose.yml
 | 2026-12-11 | — | Проанализированы 4 репозитория-источника (структура, стек, README, схема БД, прототипы); определена архитектура | ✅ |
 | 2026-12-11 | #1–#24 | Созданы 16 labels (10 фаз + 6 областей) и 24 issues с чек-листами, критериями приёмки и зависимостями | ✅ |
 | 2026-12-11 | — | Составлен и закоммичен этот план (PLAN.md) | ✅ |
+| 2026-12-11 | #1 | Каркас репозитория: backend/frontend, README со ссылками на источники, .gitignore, .env.example, CI (ruff, pytest, tsc, vite build) | ✅ |
+| 2026-12-11 | #2 | Backend-каркас: FastAPI + SQLAlchemy 2.0, config.py из .env (приоритет environ > .env), /api/health, движок MySQL→SQLite-фолбэк (ленивое подключение, retry 60 c, pool_pre_ping — порт RoketBot db.py), auth-middleware с белым списком публичных путей (паттерн webapp.py) | ✅ |
+| 2026-12-11 | #3 | Frontend-каркас: Vite + React 19 + TS + Tailwind 4 перенесён из dasboard_ts, дизайн-токены index.css, типы morion.ts, App-shell с мульти-вкладками, прокси /api → backend | ✅ |
+| 2026-12-11 | #4 | ORM-модели всех таблиц: users (порт `пользователи`), specification + нормы Fr/Fs/FL/R/C0/C1/L1/Q/Mono/RcRb, specification_log/trash, spc_map_table, psi_measure_id, psidata, psidatatemp, psi_measure_protokol_id, resonator_pairs_pool/pairs/log, documentation(+_image), temperatureprofile/profiledata, справочники (resonatortype, korpus, tu); Alembic-миграция; сиды из mockDatabase.ts (4 пользователя bcrypt, 5 спецификаций, 4 профиля, справочники, spc_map) | ✅ |
+| 2026-12-11 | #5 | Auth-сервис: вход по логину/паролю (bcrypt + совместимость DashBoard_New: plaintext/MD5/SHA-1/SHA-256 hex), вход по штрихкоду (BarCodeData), cookie-сессии dw_session (HttpOnly, SameSite=Lax, TTL WEB_UI_SESSION_HOURS=12 ч), фолбэк WEB_UI_PASSWORD, лимит 8 попыток/мин/IP; 25 pytest зелёные | ✅ |
+| 2026-12-11 | #6 | LoginModal (вход по паролю/штрихкоду через /api/auth, комбобокс из /api/auth/users) и TopMenuBar из dasboard_ts; контейнеры AssistantDrawer/ConsoleDrawer; восстановление сессии через /api/auth/me; оболочка с меню модулей | ✅ |
+| 2026-12-11 | #7 | Сервис спецификаций: CRUD, клонирование (create_spec с base_from), корзина — снимок JSON в specification_trash + флаг Deleted, восстановление, журнал specification_log с diff "{col}: {old} -> {new}", нормализация названий (порт RoketBot/spec_resolver.py: транслитерация Р↔P/К↔K/М↔M, запятая/точка/дефис эквивалентны) в поиске и GET по имени | ✅ |
+| 2026-12-11 | #8 | SpecEditorView: таблица спецификаций с поиском, карточка редактирования (Основное / Допуска и нормы Fr/Fs/FL/R/C0/C1/L1/Q+Mono/RcRb / Параметры ТЧХ / Опции вывода), вкладка журнала из /api/spec-log, корзина и восстановление через UI; CRUD через /api/specs (create/update/clone/trash/restore по ID); веха M1 достигнута (#1–#6 ✅) | ✅ |
 
 ## 10. Ссылки
 

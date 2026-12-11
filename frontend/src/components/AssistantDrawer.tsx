@@ -1,12 +1,11 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bot, Send, X } from 'lucide-react';
-import { ModuleId, ResonatorRecord, Specification } from '../types/morion';
+import { ModuleId } from '../types/morion';
+import { AssistantReply, assistantApi, assistantWsUrl } from '../api/assistant';
 
 interface AssistantDrawerProps {
   onClose: () => void;
   onNavigate: (m: ModuleId) => void;
-  records: ResonatorRecord[];
-  specs: Specification[];
 }
 
 interface ChatMsg {
@@ -15,75 +14,81 @@ interface ChatMsg {
   text: string;
 }
 
-export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
-  onClose,
-  onNavigate,
-  records,
-  specs,
-}) => {
+const GREETING =
+  'Командный ассистент MORION готов. Доступны команды: «открой статистику», «открой графики», ' +
+  '«открой архив», «протоколы», «спецификации», «пары», «ч3-85/6», «справка», «сводка по базе», ' +
+  '«статистика мск 456», «помощь».';
+
+/** Панель ассистента: диалог через WebSocket /api/assistant/ws с REST-фолбэком.
+ *  Навигационные ответы переключают модуль (onNavigate). */
+export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({ onClose, onNavigate }) => {
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<ChatMsg[]>([
-    {
-      id: 1,
-      sender: 'bot',
-      text: 'Командный ассистент MORION готов. Доступны команды: «открой статистику», «открой графики», «открой архив», «протоколы», «спецификации», «пары», «ч3-85/6», «справка», «сводка по базе».',
-    },
+    { id: 1, sender: 'bot', text: GREETING },
   ]);
+  const [wsOnline, setWsOnline] = useState(false);
+  const wsRef = useRef<WebSocket | null>(null);
+  const nextId = useRef(2);
 
-  const handleSend = (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = input.trim();
-    if (!raw) return;
-    const q = raw.toLowerCase();
+  const push = useCallback((sender: 'user' | 'bot', text: string) => {
+    setMessages((prev) => [...prev, { id: nextId.current++, sender, text }]);
+  }, []);
 
-    let reply = '';
-    if (q.includes('стат') || q.includes('dashboard') || q.includes('дашборд')) {
-      onNavigate('dashboard');
-      reply = 'Открываю модуль «Статистика — DashBoard».';
-    } else if (q.includes('график') || q.includes('тчх') || q.includes('монотонно')) {
-      onNavigate('graph');
-      reply = 'Открываю модуль «Графики резонаторов» (ТЧХ, полином и монотонность).';
-    } else if (q.includes('архив')) {
-      onNavigate('archive');
-      reply = 'Открываю модуль «Архив БД» с каскадным фильтром.';
-    } else if (q.includes('протокол')) {
-      onNavigate('protocols');
-      reply = 'Открываю модуль «Протоколы».';
-    } else if (q.includes('спец')) {
-      onNavigate('spec_editor');
-      reply = `Открываю «Редактор спецификаций». Активных спецификаций: ${specs.filter((s) => !s.deleted).length}.`;
-    } else if (q.includes('пар')) {
-      onNavigate('pairs');
-      reply = 'Открываю утилиту «Формирование пар резонаторов».';
-    } else if (q.includes('ч3') || q.includes('частот')) {
-      onNavigate('freq_measure');
-      reply = 'Открываю установку «Измерение частоты Ч3-85/6».';
-    } else if (q.includes('рт')) {
-      onNavigate('rt_stand');
-      reply = 'Открываю «Стенд измерения параметров РТ».';
-    } else if (q.includes('виртуал')) {
-      onNavigate('virtual_measure');
-      reply = 'Открываю «Виртуальный замер».';
-    } else if (q.includes('справ') || q.includes('документ')) {
-      onNavigate('documentation');
-      reply = 'Открываю встроенную «Документацию».';
-    } else if (q.includes('сводк') || q.includes('баз') || q.includes('годн')) {
-      const total = records.length;
-      const pass = records.filter((r) => r.status === 'Годен').length;
-      const pct = total > 0 ? ((pass / total) * 100).toFixed(1) : '0.0';
-      const mskCount = new Set(records.map((r) => r.msk)).size;
-      reply = `Сводка по текущей БД: записей ${total}, МСК ${mskCount}, спецификаций ${specs.length}. Годных: ${pass} (${pct}%).`;
-    } else {
-      reply =
-        'Команда не распознана. Попробуйте: «открой графики», «открой архив», «спецификации», «подбор пар», «сводка по базе».';
+  const handleResult = useCallback(
+    (result: AssistantReply) => {
+      push('bot', result.reply);
+      if (result.navigate) onNavigate(result.navigate);
+      if (result.protocolPdfUrl) {
+        window.open(result.protocolPdfUrl, '_blank', 'noopener');
+      }
+    },
+    [onNavigate, push]
+  );
+
+  // WebSocket-канал диалога (паттерн RoketBot webapp.py /ws)
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    try {
+      ws = new WebSocket(assistantWsUrl());
+    } catch {
+      setWsOnline(false);
+      return;
     }
+    wsRef.current = ws;
+    ws.onopen = () => setWsOnline(true);
+    ws.onclose = () => setWsOnline(false);
+    ws.onerror = () => setWsOnline(false);
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data as string);
+        if (msg.type === 'reply' && msg.payload) handleResult(msg.payload as AssistantReply);
+        if (msg.type === 'error' && msg.payload?.detail) push('bot', `[Ошибка] ${msg.payload.detail}`);
+      } catch {
+        // не-JSON ответ игнорируем
+      }
+    };
+    return () => {
+      ws?.close();
+      wsRef.current = null;
+    };
+  }, [handleResult, push]);
 
-    setMessages((prev) => [
-      ...prev,
-      { id: Date.now(), sender: 'user', text: raw },
-      { id: Date.now() + 1, sender: 'bot', text: reply },
-    ]);
+  const send = async (raw: string) => {
+    const text = raw.trim();
+    if (!text) return;
+    push('user', text);
     setInput('');
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ text }));
+    } else {
+      // REST-фолбэк (POST /api/assistant/ask)
+      try {
+        const result = await assistantApi.ask(text);
+        handleResult(result);
+      } catch (e) {
+        push('bot', `[Ошибка] ${(e as Error).message}`);
+      }
+    }
   };
 
   return (
@@ -92,6 +97,10 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
         <div className="flex items-center gap-2 text-xs font-semibold text-[#e6ccff]">
           <Bot className="w-4 h-4 text-[#cc99ff]" />
           <span>Ассистент комплекса</span>
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${wsOnline ? 'bg-[#38bd71]' : 'bg-[#f0c05a]'}`}
+            title={wsOnline ? 'WebSocket-канал активен' : 'REST-режим (WebSocket недоступен)'}
+          />
         </div>
         <button
           type="button"
@@ -122,18 +131,24 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
 
       <div className="p-2 border-t border-[#363636] space-y-2">
         <div className="flex flex-wrap gap-1">
-          {['Сводка по базе', 'Графики', 'Пары', 'Спецификации'].map((cmd) => (
+          {['Сводка по базе', 'Графики', 'Пары', 'Спецификации', 'помощь'].map((cmd) => (
             <button
               key={cmd}
               type="button"
-              onClick={() => setInput(cmd)}
+              onClick={() => void send(cmd)}
               className="text-[10px] px-2 py-0.5 rounded bg-[#2d2d2d] hover:bg-[#3a3a3a] border border-[#424242] text-[#c8c8c8] cursor-pointer"
             >
               {cmd}
             </button>
           ))}
         </div>
-        <form onSubmit={handleSend} className="flex gap-1.5">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send(input);
+          }}
+          className="flex gap-1.5"
+        >
           <input
             type="text"
             value={input}

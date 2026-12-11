@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..models import (
     Documentation,
+    DocumentationImage,
     Korpus,
     ProfileData,
     Psidata,
@@ -170,14 +171,89 @@ _SPECS = [
 ]
 
 _DOC_ARTICLES = [
+    ("dashboard/overview", "Статистика (DashBoard)", "Обзор и работа со статистикой",
+     "Модуль DashBoard предназначен для статистического анализа партий (МСК) по слотам измерений "
+     "(Входной контроль, После настройки, После ТЦ, Герметизация, ПСИ).\n\n"
+     "Порядок работы:\n"
+     "1. В левой панели «Выбор номенклатуры» выберите тип резонатора, номинал или конкретную спецификацию.\n"
+     "2. В панели «Выбор МСК» отметьте одну или несколько партий (можно использовать «Последние N»).\n"
+     "3. В центральной панели «Фильтр» выберите параметр (Fr, Fs, FL, R, C0, C1, L1, Q) "
+     "и сверьтесь с таблицей норм спецификации.\n"
+     "4. В правой панели строится график плотности вероятности (KDE по правилу Сильвермана) "
+     "с границами допуска.\n"
+     "5. Включите «Удалить аномальные» для отсечения выбросов по правилу 1.5×IQR.\n\n"
+     "[[img:logo]]"),
+    ("graph/overview", "Графики резонаторов", "Анализ ТЧХ и расчёт монотонности",
+     "Модуль «Графики резонаторов» строит температурные характеристики F(T), FL(T), R(T), Q(T), "
+     "C0(T), Rb(T) и вычисляет МНК-аппроксимацию полиномом 2–5 степени.\n\n"
+     "Основные метрики:\n"
+     "- Монотонность (Mono): максимальное отклонение измеренных узлов от полинома внутри интервала "
+     "[A, B] (по умолчанию граничные точки исключаются).\n"
+     "- Скачки (Jump+ / Jump−): перпендикулярное расстояние от точек до кривой P(T): "
+     "d = (y − P(x)) / √(1 + P'(x)²).\n"
+     "- Экстремумы (Tmax, Tmin): локальные максимумы и минимумы полинома на [A, B].\n\n"
+     "Доступна загрузка эталонной выборки из debug_data_before_mask.csv (50 резонаторов)."),
     ("spec_editor/overview", "Редактор спецификаций", "Просмотр и редактирование спецификаций",
      "Редактор спецификаций позволяет управлять таблицей норм и параметров резонаторов.\n\n"
-     "Возможности:\n- Поиск по названию, коду и типу резонатора (с нормализацией имён).\n"
-     "- Просмотр и редактирование по вкладкам: Основное, Допуска и нормы, Параметры ТЧХ, Опции вывода, Журнал.\n"
+     "Возможности:\n"
+     "- Поиск по названию, коду и типу резонатора (с нормализацией имён).\n"
+     "- Просмотр и редактирование по вкладкам: Основное, Допуска и нормы, Параметры ТЧХ, "
+     "Опции вывода, Журнал.\n"
      "- Создание новой спецификации или клонирование существующей.\n"
      "- Мягкое удаление в корзину и восстановление.\n"
      "- Ведение журнала изменений с фиксацией пользователя и времени."),
+    ("pairs/overview", "Формирование пар", "Алгоритм подбора пар резонаторов",
+     "Модуль подбора пар сопоставляет свободные резонаторы из пула между двумя спецификациями "
+     "(Spec 1 и Spec 2).\n\n"
+     "Логика фильтрации:\n"
+     "- По частоте: signed_delta = F1 − F2; deviation = signed_delta − target_delta_f. "
+     "Пара проходит, если |deviation| ≤ dFmax.\n"
+     "- По сопротивлению: |R1 − R2| ≤ dRmax.\n"
+     "- Режимы отбора: «min_diff» (минимальное суммарное отклонение по матрице оценок) "
+     "или «max_count» (максимальное количество пар)."),
+    ("freq/overview", "Установки (Ч3-85/6 и РТ)", "Измерение частоты Ч3-85/6 и стенд РТ",
+     "Расчётный движок Ч3-85/6 вычисляет отклонение частоты в ppm от номинала (to_ppm), "
+     "локальные невязки относительно полинома (calc_residuals_ppm), монотонность и выбросы выше порога.\n\n"
+     "В веб-версии аппаратные драйверы (PyVISA, COM-порты, VNA Обзор-304, релейные модули, "
+     "локальная MySQL/MSSQL БД) работают в режиме интерактивной симуляции "
+     "с сохранением всех математических алгоритмов обработки."),
+    ("assistant/overview", "Ассистент и консоль", "Команды ассистента и журнал операций",
+     "Ассистент комплекса отвечает на команды в свободной панели слева.\n\n"
+     "Три уровня разбора:\n"
+     "1. Навигация: «открой статистику», «открой графики», «пары», «справка», «сводка по базе».\n"
+     "2. Точные команды (порт chat_parser.py): «список спецификаций», «спецификация <код>», "
+     "«интервалы <спецификация>», «статистика мск 456 [FL]», «протоколы мск 456», "
+     "«протокол pdf ID 42», «тчх <номер>».\n"
+     "3. Свободные формулировки — через LLM (OpenAI-совместимый API / LM Studio, "
+     "настройки LLM_* в .env); без LLM точные команды работают полностью.\n\n"
+     "Консоль операций (нижняя панель) показывает журнал сессии: команды, переходы и ошибки "
+     "с логином пользователя (серверный журнал /api/assistant/ops-log)."),
 ]
+
+# Картинка-образец для статьи (BLOB documentation_image, morion_40.png из dasboard_ts)
+_DOC_IMAGE_FILE = "morion_40.png"
+
+
+def _seed_doc_images(session: Session, created_docs: dict[str, int]) -> int:
+    """Картинки статей: BLOB + Placeholder (пример для статьи dashboard/overview)."""
+    import pathlib
+
+    img_path = pathlib.Path(__file__).resolve().parents[3] / "frontend" / "public" / "assets" / _DOC_IMAGE_FILE
+    doc_id = created_docs.get("dashboard/overview")
+    if doc_id is None or not img_path.is_file():
+        return 0
+    if session.query(DocumentationImage).filter(DocumentationImage.doc_id == doc_id).count() > 0:
+        return 0
+    session.add(
+        DocumentationImage(
+            doc_id=doc_id,
+            placeholder="logo",
+            mime_type="image/png",
+            data=img_path.read_bytes(),
+            caption="Логотип MORION",
+        )
+    )
+    return 1
 
 
 def seed_if_empty(session: Session) -> dict:
@@ -242,9 +318,14 @@ def seed_if_empty(session: Session) -> dict:
                 log.warning("Сид спецификации %s не создан: %s", data["name"], result.get("error"))
 
     if session.query(Documentation).count() == 0:
-        for slug, section, title, content in _DOC_ARTICLES:
-            session.add(Documentation(section=section, title=title, slug=slug, content=content, sort_order=1))
+        doc_ids: dict[str, int] = {}
+        for order, (slug, section, title, content) in enumerate(_DOC_ARTICLES, start=1):
+            doc = Documentation(section=section, title=title, slug=slug, content=content, sort_order=order)
+            session.add(doc)
+            session.flush()
+            doc_ids[slug] = doc.id
             created["docs"] += 1
+        created["doc_images"] = _seed_doc_images(session, doc_ids)
 
     if session.query(Psidata).count() == 0:
         from . import seed_measurements

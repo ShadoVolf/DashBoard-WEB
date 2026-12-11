@@ -2,15 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ConsoleEntry,
   ModuleId,
-  ResonatorRecord,
   Specification,
   SpecLogEntry,
   UserAccount,
 } from './types/morion';
-import {
-  buildSeededMeasurements,
-  loadDebugCsvResonators,
-} from './data/mockDatabase';
 import { authApi, toAccount } from './api/auth';
 import { specsApi } from './api/specs';
 import { LoginModal } from './components/LoginModal';
@@ -38,12 +33,11 @@ export function App() {
   const [showAssistant, setShowAssistant] = useState<boolean>(false);
   const [showConsole, setShowConsole] = useState<boolean>(false);
 
-  // Спецификации и журнал приходят с backend (/api/specs); сессия — в cookie.
-  // Записи измерений (mock) пока используются модулями измерений и ассистентом (этап 7);
-  // архив, протоколы и пары (этапы 5–6) читают psidata напрямую с сервера.
+  // Спецификации и журнал — с backend (/api/specs); сессия — в cookie.
+  // Все модули данных (этапы 4–8) читают psidata/документацию напрямую с сервера;
+  // клиентские mock-записи из dasboard_ts больше не используются.
   const [specs, setSpecs] = useState<Specification[]>([]);
   const [specLogs, setSpecLogs] = useState<SpecLogEntry[]>([]);
-  const [records, setRecords] = useState<ResonatorRecord[]>(() => buildSeededMeasurements());
 
   const [consoleEntries, setConsoleEntries] = useState<ConsoleEntry[]>([
     {
@@ -102,25 +96,6 @@ export function App() {
   useEffect(() => {
     if (currentUser) void refreshSpecs();
   }, [currentUser, refreshSpecs]);
-
-  // Load real repository CSV sample into records on boot
-  const loadCsvIntoRecords = useCallback(async (): Promise<number> => {
-    const csvRows = await loadDebugCsvResonators();
-    if (csvRows.length === 0) return 0;
-    setRecords((prev) => {
-      const filtered = prev.filter((r) => r.msk !== 'CSV-debug-mask');
-      return [...filtered, ...csvRows];
-    });
-    return csvRows.length;
-  }, []);
-
-  useEffect(() => {
-    loadCsvIntoRecords().then((cnt) => {
-      if (cnt > 0) {
-        addLog('Data', `Загружено ${cnt} резонаторов из debug_data_before_mask.csv`, 'success');
-      }
-    });
-  }, [loadCsvIntoRecords, addLog]);
 
   const handleSelectModule = (m: ModuleId) => {
     setActiveModule(m);
@@ -186,10 +161,6 @@ export function App() {
     addLog('Authorization', 'Сессия завершена', 'info');
   };
 
-  const handleAddVirtualBatch = (newRows: ResonatorRecord[]) => {
-    setRecords((prev) => [...newRows, ...prev]);
-  };
-
   if (authChecking) {
     return (
       <div className="min-h-screen bg-[#191919] flex items-center justify-center text-[#8a8a8a] text-xs">
@@ -227,12 +198,7 @@ export function App() {
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {showAssistant && (
-          <AssistantDrawer
-            onClose={() => setShowAssistant(false)}
-            onNavigate={handleSelectModule}
-            records={records}
-            specs={specs}
-          />
+          <AssistantDrawer onClose={() => setShowAssistant(false)} onNavigate={handleSelectModule} />
         )}
 
         <main className="flex-1 min-w-0 min-h-0 overflow-auto bg-[#1b1b1b]">
@@ -266,13 +232,7 @@ export function App() {
             activeModule === 'rt_stand' ||
             activeModule === 'virtual_measure' ||
             activeModule === 'temp_profiles') && (
-            <MeasurementsView
-              mode={activeModule}
-              records={records}
-              specs={specs}
-              onAddVirtualBatch={handleAddVirtualBatch}
-              onLog={addLog}
-            />
+            <MeasurementsView mode={activeModule} specs={specs} onLog={addLog} />
           )}
           {activeModule === 'documentation' && <DocumentationView />}
         </main>

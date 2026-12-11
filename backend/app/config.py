@@ -97,6 +97,16 @@ class Settings:
         self.session_hours = _get_float("WEB_UI_SESSION_HOURS", 12.0)
         self.login_max_per_minute = _get_int("LOGIN_MAX_PER_MINUTE", 8)
 
+        # --- LLM: AI-разбор свободных формулировок ассистента (issue #21,
+        #     порт RoketBot config.py; OpenAI-совместимый API / LM Studio) ---
+        self.llm_enabled = _get("LLM_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+        self.llm_base_url = _get("LLM_BASE_URL", "http://127.0.0.1:1234")
+        self.llm_model = _get("LLM_MODEL", "")
+        self.llm_api_key = _get("LLM_API_KEY")
+        self.llm_timeout = _get_float("LLM_TIMEOUT", 60.0)
+        self.llm_temperature = _get_float("LLM_TEMPERATURE", 0.2)
+        self.llm_max_tokens = _get_int("LLM_MAX_TOKENS", 512)
+
         # --- Развёртывание ---
         self.run_migrations = _get_bool("RUN_MIGRATIONS", True)
         self.seed_on_start = _get_bool("SEED_ON_START", True)

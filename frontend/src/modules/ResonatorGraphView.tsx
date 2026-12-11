@@ -1,13 +1,12 @@
-import React, { useMemo, useState } from 'react';
-import { LineChart, UploadCloud } from 'lucide-react';
-import { ResonatorRecord, Specification, TempPoint } from '../types/morion';
-import { extremes, jumps, monotonicity, polyFit, polyVal } from '../utils/mathEngine';
+import React, { useEffect, useMemo, useState } from 'react';
+import { LineChart, Database } from 'lucide-react';
+import { Specification } from '../types/morion';
 import { ChartSeries, ChartSvg, VerticalMarker } from '../components/ChartSvg';
+import { tchxApi, TchxAnalysis, TchxResonator } from '../api/tchx';
+import { statsApi } from '../api/stats';
 
 interface ResonatorGraphViewProps {
-  records: ResonatorRecord[];
   specs: Specification[];
-  onLoadCsvSample: () => Promise<number>;
   onLog: (module: string, msg: string, level?: 'info' | 'warn' | 'error' | 'success') => void;
 }
 
@@ -34,14 +33,12 @@ const SERIES_COLORS = [
 ];
 
 export const ResonatorGraphView: React.FC<ResonatorGraphViewProps> = ({
-  records,
   specs,
-  onLoadCsvSample,
   onLog,
 }) => {
   const [source, setSource] = useState<'Все' | 'Основная' | 'Временная' | 'Архивная'>('Все');
   const [spc, setSpc] = useState<string>(specs[0]?.name ?? 'Etalon');
-  const [msk, setMsk] = useState<string>('Все');
+  const [msk, setMsk] = useState<string>('CSV-debug-mask');
   const [curveParam, setCurveParam] = useState<CurveParam>('fPpm');
   const [degree, setDegree] = useState<number>(3);
   const [intervalA, setIntervalA] = useState<number>(-60);
@@ -49,30 +46,41 @@ export const ResonatorGraphView: React.FC<ResonatorGraphViewProps> = ({
   const [excludeEdges, setExcludeEdges] = useState<boolean>(true);
   const [showApprox, setShowApprox] = useState<boolean>(true);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [csvLoading, setCsvLoading] = useState<boolean>(false);
 
-  const availableSpecs = useMemo(
-    () => Array.from(new Set(records.map((r) => r.spc))),
-    [records]
-  );
+  // Данные с backend: резонаторы, кривые ТЧХ (psidatatemp) и расчёт метрик
+  const [resonators, setResonators] = useState<TchxResonator[]>([]);
+  const [mskOptions, setMskOptions] = useState<string[]>(['Все']);
+  const [curves, setCurves] = useState<Record<string, [number, number][]>>({});
+  const [analyses, setAnalyses] = useState<TchxAnalysis[]>([]);
+  const [loading, setLoading] = useState<boolean>(false);
 
-  const availableMsks = useMemo(() => {
-    const set = new Set(
-      records
-        .filter((r) => (source === 'Все' || r.source === source) && r.spc === spc)
-        .map((r) => r.msk)
-    );
-    return ['Все', ...Array.from(set)];
-  }, [records, source, spc]);
+  // Список резонаторов и доступные партии МСК спецификации (с backend)
+  useEffect(() => {
+    let alive = true;
+    tchxApi
+      .resonators(spc, msk, source)
+      .then((resp) => {
+        if (!alive) return;
+        setResonators(resp.resonators);
+        setSelectedIds([]);
+      })
+      .catch((e) => onLog('ResonatorGraph', `Не удалось загрузить резонаторы: ${(e as Error).message}`, 'error'));
+    statsApi
+      .batches(spc)
+      .then((resp) => {
+        if (!alive) return;
+        setMskOptions(['Все', ...resp.batches.map((b) => b.msk)]);
+      })
+      .catch(() => {
+        // список партий — вспомогательный фильтр; ошибка уже залогирована выше
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spc, msk, source, onLog]);
 
-  const matchingResonators = useMemo(() => {
-    return records.filter(
-      (r) =>
-        (source === 'Все' || r.source === source) &&
-        r.spc === spc &&
-        (msk === 'Все' || r.msk === msk)
-    );
-  }, [records, source, spc, msk]);
+  const matchingResonators = resonators;
 
   const activeResonators = useMemo(() => {
     const picked = matchingResonators.filter((r) => selectedIds.includes(r.id));
@@ -88,35 +96,80 @@ export const ResonatorGraphView: React.FC<ResonatorGraphViewProps> = ({
     });
   };
 
-  // Compute polynomial metrics for each active resonator
+  // Кривые выбранных резонаторов (GET /api/tchx/curves)
+  useEffect(() => {
+    const ids = activeResonators.map((r) => r.id);
+    if (ids.length === 0) {
+      setCurves({});
+      return;
+    }
+    let alive = true;
+    setLoading(true);
+    tchxApi
+      .curves(ids, curveParam)
+      .then((resp) => {
+        if (alive) setCurves(resp.curves);
+      })
+      .catch((e) => onLog('ResonatorGraph', `Не удалось загрузить кривые: ${(e as Error).message}`, 'error'))
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeResonators, curveParam, onLog]);
+
+  // Расчёт метрик на backend (POST /api/tchx/analyze: МНК 2–5, Mono, Jump, экстремумы)
+  useEffect(() => {
+    const items = activeResonators
+      .map((r) => ({ id: r.id, points: curves[String(r.id)] }))
+      .filter((c) => Array.isArray(c.points) && c.points.length >= 2);
+    if (items.length === 0) {
+      setAnalyses([]);
+      return;
+    }
+    let alive = true;
+    setLoading(true);
+    tchxApi
+      .analyze({
+        curves: items,
+        degree,
+        a: intervalA,
+        b: intervalB,
+        excludeEdges,
+        approxStep: 1.0,
+        param: curveParam,
+      })
+      .then((resp) => {
+        if (alive) setAnalyses(resp.results);
+      })
+      .catch((e) => onLog('ResonatorGraph', `Ошибка расчёта: ${(e as Error).message}`, 'error'))
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [curves, degree, intervalA, intervalB, excludeEdges, curveParam, onLog]);
+
   const analysisRows = useMemo(() => {
-    return activeResonators.map((res, idx) => {
-      const xs = res.tempCurve.map((p) => p.temp);
-      const ys = res.tempCurve.map((p: TempPoint) => p[curveParam]);
-      const mono = monotonicity(xs, ys, intervalA, intervalB, degree, excludeEdges);
-      const jmp = jumps(xs, ys, intervalA, intervalB, degree, excludeEdges);
-      const coeffs = polyFit(
-        xs.filter((x) => x >= intervalA && x <= intervalB),
-        ys.filter((_, i) => xs[i] >= intervalA && xs[i] <= intervalB),
-        degree
-      );
-      const ext = extremes(coeffs, intervalA, intervalB, 0.25);
-
-      const denseXs: number[] = [];
-      for (let t = Math.min(...xs); t <= Math.max(...xs); t += 1) denseXs.push(t);
-      const approxPts = denseXs.map((t) => ({ x: t, y: polyVal(coeffs, t) }));
-
-      return {
-        res,
-        color: SERIES_COLORS[idx % SERIES_COLORS.length],
-        measPts: xs.map((t, i) => ({ x: t, y: ys[i] })),
-        approxPts,
-        mono,
-        jmp,
-        ext,
-      };
-    });
-  }, [activeResonators, curveParam, degree, intervalA, intervalB, excludeEdges]);
+    return activeResonators
+      .map((res, idx) => {
+        const analysis = analyses.find((a) => a.id === res.id);
+        if (!analysis) return null;
+        const measPts = (curves[String(res.id)] ?? []).map(([x, y]) => ({ x, y }));
+        return {
+          res,
+          color: SERIES_COLORS[idx % SERIES_COLORS.length],
+          measPts,
+          approxPts: analysis.approx.map(([x, y]) => ({ x, y })),
+          analysis,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
+  }, [activeResonators, analyses, curves]);
 
   const chartSeries: ChartSeries[] = useMemo(() => {
     const out: ChartSeries[] = [];
@@ -152,17 +205,12 @@ export const ResonatorGraphView: React.FC<ResonatorGraphViewProps> = ({
 
   const paramInfo = CURVE_PARAMS.find((p) => p.key === curveParam)!;
 
-  const handleLoadCsv = async () => {
-    setCsvLoading(true);
-    const count = await onLoadCsvSample();
-    setCsvLoading(false);
-    if (count > 0) {
-      setSource('Все');
-      setSpc('Etalon');
-      setMsk('CSV-debug-mask');
-      setSelectedIds([]);
-      onLog('ResonatorGraph', `Загружено ${count} реальных резонаторов из debug_data_before_mask.csv`, 'success');
-    }
+  const handleLoadRealBatch = () => {
+    setSource('Все');
+    setSpc('Etalon');
+    setMsk('CSV-debug-mask');
+    setSelectedIds([]);
+    onLog('ResonatorGraph', 'Загружена реальная партия CSV-debug-mask (debug_data_before_mask.csv)', 'success');
   };
 
   return (
@@ -175,12 +223,11 @@ export const ResonatorGraphView: React.FC<ResonatorGraphViewProps> = ({
           </span>
           <button
             type="button"
-            disabled={csvLoading}
-            onClick={handleLoadCsv}
+            onClick={handleLoadRealBatch}
             className="text-[11px] px-2 py-0.5 rounded bg-[#7fffd4]/20 hover:bg-[#7fffd4]/30 border border-[#7fffd4]/40 text-[#9cfce0] flex items-center gap-1 cursor-pointer"
           >
-            <UploadCloud className="w-3 h-3" />
-            <span>{csvLoading ? '...' : 'CSV (50 шт)'}</span>
+            <Database className="w-3 h-3" />
+            <span>CSV (48 шт)</span>
           </button>
         </div>
 
@@ -208,7 +255,7 @@ export const ResonatorGraphView: React.FC<ResonatorGraphViewProps> = ({
               }}
               className="w-full bg-[#2a2a2a] border border-[#444] rounded px-2 py-1 text-xs"
             >
-              {availableSpecs.map((s) => (
+              {Array.from(new Set(specs.filter((s) => !s.deleted).map((s) => s.name))).map((s) => (
                 <option key={s} value={s}>{s}</option>
               ))}
             </select>
@@ -226,7 +273,7 @@ export const ResonatorGraphView: React.FC<ResonatorGraphViewProps> = ({
               }}
               className="w-full bg-[#2a2a2a] border border-[#444] rounded px-2 py-1 text-xs"
             >
-              {availableMsks.map((m) => (
+              {mskOptions.map((m) => (
                 <option key={m} value={m}>{m}</option>
               ))}
             </select>
@@ -330,7 +377,7 @@ export const ResonatorGraphView: React.FC<ResonatorGraphViewProps> = ({
       {/* RIGHT PANEL: Plot + Calculated Polynomial Metrics */}
       <div className="lg:col-span-9 flex flex-col gap-2.5 min-h-0">
         <ChartSvg
-          title={`ТЧХ резонаторов — ${paramInfo.label} (полином степени ${degree})`}
+          title={`ТЧХ резонаторов — ${paramInfo.label} (полином степени ${degree})${loading ? ' · загрузка…' : ''}`}
           xLabel="Температура T, °C"
           yLabel={`${paramInfo.label}, ${paramInfo.unit}`}
           series={chartSeries}
@@ -369,31 +416,38 @@ export const ResonatorGraphView: React.FC<ResonatorGraphViewProps> = ({
                   </td>
                   <td className="px-2 py-1.5 text-[#9e9e9e]">{row.res.msk}</td>
                   <td className="px-2 py-1.5 text-right font-semibold text-[#87cefa]">
-                    {row.mono.delta.toFixed(3)}
+                    {row.analysis.mono.delta.toFixed(3)}
                   </td>
                   <td className="px-2 py-1.5 text-right text-[#9e9e9e]">
-                    {row.mono.tAtMax !== null ? `${row.mono.tAtMax}°C` : '—'}
+                    {row.analysis.mono.tAtMax !== null ? `${row.analysis.mono.tAtMax}°C` : '—'}
                   </td>
                   <td className="px-2 py-1.5 text-right text-[#f0c05a]">
-                    {row.jmp.jumpPlus.toFixed(3)}
+                    {row.analysis.jumps.jumpPlus.toFixed(3)}
                   </td>
                   <td className="px-2 py-1.5 text-right text-[#9e9e9e]">
-                    {row.jmp.tPlus !== null ? `${row.jmp.tPlus}°C` : '—'}
+                    {row.analysis.jumps.tPlus !== null ? `${row.analysis.jumps.tPlus}°C` : '—'}
                   </td>
                   <td className="px-2 py-1.5 text-right text-[#f0c05a]">
-                    {row.jmp.jumpMinus.toFixed(3)}
+                    {row.analysis.jumps.jumpMinus.toFixed(3)}
                   </td>
                   <td className="px-2 py-1.5 text-right text-[#9e9e9e]">
-                    {row.jmp.tMinus !== null ? `${row.jmp.tMinus}°C` : '—'}
+                    {row.analysis.jumps.tMinus !== null ? `${row.analysis.jumps.tMinus}°C` : '—'}
                   </td>
                   <td className="px-2 py-1.5 text-right">
-                    {row.ext.tMax !== null ? `${row.ext.tMax.toFixed(1)}°C` : '—'}
+                    {row.analysis.extremes.tMax !== null ? `${row.analysis.extremes.tMax.toFixed(1)}°C` : '—'}
                   </td>
                   <td className="px-2 py-1.5 text-right">
-                    {row.ext.tMin !== null ? `${row.ext.tMin.toFixed(1)}°C` : '—'}
+                    {row.analysis.extremes.tMin !== null ? `${row.analysis.extremes.tMin.toFixed(1)}°C` : '—'}
                   </td>
                 </tr>
               ))}
+              {analysisRows.length === 0 && (
+                <tr>
+                  <td colSpan={10} className="px-2 py-4 text-center text-[#777]">
+                    {loading ? 'Расчёт на сервере…' : 'Выберите резонаторы слева'}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </section>

@@ -1,12 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Filter, BarChart3, CheckSquare, Square } from 'lucide-react';
-import { ParameterKey, ResonatorRecord, Specification } from '../types/morion';
+import { ParameterKey, Specification } from '../types/morion';
 import { MEASURE_SLOTS } from '../data/mockDatabase';
-import { computeSlotStats, gaussianKde } from '../utils/mathEngine';
 import { ChartSeries, ChartSvg, VerticalMarker } from '../components/ChartSvg';
+import { statsApi, StatGroup, StatSummary } from '../api/stats';
 
 interface StatDashboardProps {
-  records: ResonatorRecord[];
   specs: Specification[];
   onLog: (module: string, msg: string, level?: 'info' | 'warn' | 'error' | 'success') => void;
 }
@@ -22,10 +21,7 @@ const PARAM_OPTIONS: { key: ParameterKey; label: string; unit: string }[] = [
   { key: 'Q', label: 'Q (×1000)', unit: 'k' },
 ];
 
-const SLOT_COLORS = ['#5fa8e6', '#38bd71', '#f0a848', '#cc99ff', '#ff6b6b'];
-
 export const StatDashboard: React.FC<StatDashboardProps> = ({
-  records,
   specs,
   onLog,
 }) => {
@@ -55,6 +51,11 @@ export const StatDashboard: React.FC<StatDashboardProps> = ({
   const [withoutCapMode, setWithoutCapMode] = useState<boolean>(false);
   const [resultMode, setResultMode] = useState<'slots' | 'msk'>('slots');
   const [mskDetailSlotId, setMskDetailSlotId] = useState<number>(5);
+
+  // Данные с backend: партии МСК и групповая сводка (Statistik на сервере, issue #9)
+  const [batches, setBatches] = useState<{ msk: string; date: string; count: number; slots: number[] }[]>([]);
+  const [summary, setSummary] = useState<StatSummary | null>(null);
+  const [loading, setLoading] = useState<boolean>(false);
 
   const resonatorTypes = useMemo(
     () => ['Все', ...Array.from(new Set(activeSpecs.map((s) => s.nameR)))],
@@ -88,30 +89,23 @@ export const StatDashboard: React.FC<StatDashboardProps> = ({
     [activeSpecs, selectedSpecName]
   );
 
-  // All MSK batches for selected spec, sorted newest first
-  const specMskMeta = useMemo(() => {
-    const map = new Map<string, { msk: string; date: string; count: number; slots: number[] }>();
-    for (const r of records) {
-      if (r.spc !== selectedSpecName) continue;
-      const cur = map.get(r.msk);
-      if (!cur) {
-        map.set(r.msk, { msk: r.msk, date: r.date, count: 1, slots: [r.slotId] });
-      } else {
-        cur.count++;
-        if (!cur.slots.includes(r.slotId)) cur.slots.push(r.slotId);
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
-  }, [records, selectedSpecName]);
-
+  // Партии МСК выбранной спецификации (с backend)
   useEffect(() => {
-    const validSet = new Set(specMskMeta.map((m) => m.msk));
-    setSelectedMsks((prev) => {
-      const kept = prev.filter((m) => validSet.has(m));
-      if (kept.length > 0) return kept;
-      return specMskMeta.slice(0, 2).map((m) => m.msk);
-    });
-  }, [specMskMeta]);
+    let alive = true;
+    statsApi
+      .batches(selectedSpecName)
+      .then((resp) => {
+        if (!alive) return;
+        setBatches(resp.batches);
+        setSelectedMsks(resp.batches.slice(0, 2).map((m) => m.msk));
+      })
+      .catch((e) => onLog('Statistik', `Не удалось загрузить партии: ${(e as Error).message}`, 'error'));
+    return () => {
+      alive = false;
+    };
+  }, [selectedSpecName, onLog]);
+
+  const specMskMeta = batches;
 
   const visibleMsks = useMemo(() => {
     const q = mskSearch.trim().toLowerCase();
@@ -132,83 +126,118 @@ export const StatDashboard: React.FC<StatDashboardProps> = ({
   const lowerBound = normForParam?.use ? normForParam.min : null;
   const upperBound = normForParam?.use ? normForParam.max : null;
 
-  const extractVal = (r: ResonatorRecord): number => {
-    if (withoutCapMode && paramKey === 'FL') return r.Fr;
-    return r[paramKey];
-  };
+  const enabledSlotIds = useMemo(
+    () => MEASURE_SLOTS.filter((s) => enabledSlots[s.id]).map((s) => s.id),
+    [enabledSlots]
+  );
 
-  // Filtered records for chosen spec + MSK(s)
-  const mskFilteredRecords = useMemo(() => {
-    const mskSet = new Set(selectedMsks);
-    return records.filter((r) => r.spc === selectedSpecName && mskSet.has(r.msk));
-  }, [records, selectedSpecName, selectedMsks]);
-
-  // Compute slot-level stats & KDE series
-  const slotResults = useMemo(() => {
-    return MEASURE_SLOTS.filter((slot) => enabledSlots[slot.id]).map((slot, idx) => {
-      const vals = mskFilteredRecords
-        .filter((r) => r.slotId === slot.id)
-        .map(extractVal);
-      const { stats, cleanedValues } = computeSlotStats(
-        vals,
-        lowerBound,
-        upperBound,
-        clearAnomalies
-      );
-      const kde = cleanedValues.length >= 2 ? gaussianKde(cleanedValues, 160) : { xs: [], ys: [] };
-      return {
-        slot,
-        color: SLOT_COLORS[idx % SLOT_COLORS.length],
-        stats,
-        kde,
-      };
-    });
-  }, [mskFilteredRecords, enabledSlots, paramKey, withoutCapMode, lowerBound, upperBound, clearAnomalies]);
-
-  // Compute per-MSK breakdown for chosen detail slot
-  const mskResults = useMemo(() => {
-    return selectedMsks.map((msk, idx) => {
-      const vals = mskFilteredRecords
-        .filter((r) => r.msk === msk && r.slotId === mskDetailSlotId)
-        .map(extractVal);
-      const { stats, cleanedValues } = computeSlotStats(
-        vals,
-        lowerBound,
-        upperBound,
-        clearAnomalies
-      );
-      const kde = cleanedValues.length >= 2 ? gaussianKde(cleanedValues, 160) : { xs: [], ys: [] };
-      return {
-        msk,
-        color: SLOT_COLORS[idx % SLOT_COLORS.length],
-        stats,
-        kde,
-      };
-    });
-  }, [selectedMsks, mskFilteredRecords, mskDetailSlotId, paramKey, withoutCapMode, lowerBound, upperBound, clearAnomalies]);
-
-  const chartSeries: ChartSeries[] = useMemo(() => {
-    if (resultMode === 'slots') {
-      return slotResults
-        .filter((r) => r.kde.xs.length > 0)
-        .map((r) => ({
-          id: `slot-${r.slot.id}`,
-          label: `${r.slot.name} (n=${r.stats.total})`,
-          color: r.color,
-          points: r.kde.xs.map((x, i) => ({ x, y: r.kde.ys[i] })),
-          mode: 'line',
-        }));
+  // Сводка по слотам — считается на backend при изменении фильтров
+  useEffect(() => {
+    if (!currentSpec || selectedMsks.length === 0) {
+      setSummary(null);
+      return;
     }
-    return mskResults
-      .filter((r) => r.kde.xs.length > 0)
-      .map((r) => ({
-        id: `msk-${r.msk}`,
-        label: `${r.msk} (n=${r.stats.total})`,
-        color: r.color,
-        points: r.kde.xs.map((x, i) => ({ x, y: r.kde.ys[i] })),
-        mode: 'line',
-      }));
-  }, [resultMode, slotResults, mskResults]);
+    let alive = true;
+    setLoading(true);
+    statsApi
+      .summary({
+        spc: selectedSpecName,
+        msks: selectedMsks,
+        slotIds: enabledSlotIds,
+        param: paramKey,
+        lower: lowerBound,
+        upper: upperBound,
+        clearAnomalies,
+        withoutCap: withoutCapMode,
+        mode: 'slots',
+        mskDetailSlot: null,
+        kdePoints: 160,
+      })
+      .then((resp) => {
+        if (alive) setSummary(resp);
+      })
+      .catch((e) => onLog('Statistik', `Ошибка расчёта: ${(e as Error).message}`, 'error'))
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    selectedSpecName,
+    selectedMsks,
+    enabledSlotIds,
+    paramKey,
+    lowerBound,
+    upperBound,
+    clearAnomalies,
+    withoutCapMode,
+    onLog,
+  ]);
+
+  // Детализация по МСК для режима «По МСК»
+  const [mskSummary, setMskSummary] = useState<StatSummary | null>(null);
+  useEffect(() => {
+    if (resultMode !== 'msk' || !currentSpec || selectedMsks.length === 0) {
+      setMskSummary(null);
+      return;
+    }
+    let alive = true;
+    setLoading(true);
+    statsApi
+      .summary({
+        spc: selectedSpecName,
+        msks: selectedMsks,
+        slotIds: enabledSlotIds,
+        param: paramKey,
+        lower: lowerBound,
+        upper: upperBound,
+        clearAnomalies,
+        withoutCap: withoutCapMode,
+        mode: 'msk',
+        mskDetailSlot: mskDetailSlotId,
+        kdePoints: 160,
+      })
+      .then((resp) => {
+        if (alive) setMskSummary(resp);
+      })
+      .catch((e) => onLog('Statistik', `Ошибка расчёта: ${(e as Error).message}`, 'error'))
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    resultMode,
+    selectedSpecName,
+    selectedMsks,
+    mskDetailSlotId,
+    paramKey,
+    lowerBound,
+    upperBound,
+    clearAnomalies,
+    withoutCapMode,
+    onLog,
+  ]);
+
+  const activeGroups: StatGroup[] = (resultMode === 'slots' ? summary : mskSummary)?.groups ?? [];
+
+  const chartSeries: ChartSeries[] = useMemo(
+    () =>
+      activeGroups
+        .filter((g) => g.kde.xs.length > 0)
+        .map((g) => ({
+          id: `kde-${resultMode}-${g.key}`,
+          label: `${g.label} (n=${g.stats.total})`,
+          color: g.color,
+          points: g.kde.xs.map((x, i) => ({ x, y: g.kde.ys[i] })),
+          mode: 'line',
+        })),
+    [activeGroups, resultMode]
+  );
 
   const vMarkers: VerticalMarker[] = useMemo(() => {
     const out: VerticalMarker[] = [];
@@ -218,52 +247,22 @@ export const StatDashboard: React.FC<StatDashboardProps> = ({
   }, [lowerBound, upperBound]);
 
   const exportCsv = () => {
-    const rows =
-      resultMode === 'slots'
-        ? slotResults.map((r) => ({ name: r.slot.name, ...r.stats }))
-        : mskResults.map((r) => ({ name: r.msk, ...r.stats }));
-    const header = [
-      'Замер/МСК',
-      'Макс',
-      'Мин',
-      'Среднее',
-      'Медиана',
-      'СКО',
-      'Нижняя граница',
-      'Верхняя граница',
-      'Аномальные',
-      'Вне нормы',
-      'Всего',
-      'Выход годных %',
-    ];
-    const csvLines = [
-      header.join(';'),
-      ...rows.map((r) =>
-        [
-          r.name,
-          r.max.toFixed(3),
-          r.min.toFixed(3),
-          r.mean.toFixed(3),
-          r.median.toFixed(3),
-          r.std.toFixed(3),
-          r.lowerBound ?? '-',
-          r.upperBound ?? '-',
-          r.anomalCount,
-          r.badCount,
-          r.total,
-          r.yieldPct.toFixed(2),
-        ].join(';')
-      ),
-    ];
-    const blob = new Blob(['\uFEFF' + csvLines.join('\n')], {
-      type: 'text/csv;charset=utf-8;',
+    const url = statsApi.exportUrl({
+      spc: selectedSpecName,
+      msks: selectedMsks,
+      slotIds: enabledSlotIds,
+      param: paramKey,
+      lower: lowerBound,
+      upper: upperBound,
+      clearAnomalies,
+      withoutCap: withoutCapMode,
+      mode: resultMode,
+      mskDetailSlot: resultMode === 'msk' ? mskDetailSlotId : null,
     });
-    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `Morion_Stat_${selectedSpecName}_${paramKey}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
     onLog('Statistik', `Экспортирована сводка ${selectedSpecName} (${paramKey})`, 'success');
   };
 
@@ -549,7 +548,7 @@ export const StatDashboard: React.FC<StatDashboardProps> = ({
           {/* График распределения (KDE) */}
           <section className="xl:col-span-7 bg-[#212121] border border-[#3a3a3a] rounded p-2.5 flex flex-col">
             <ChartSvg
-              title={`Распределение плотности вероятности (KDE) — ${paramMeta.label}`}
+              title={`Распределение плотности вероятности (KDE) — ${paramMeta.label}${loading ? ' · расчёт…' : ''}`}
               xLabel={`${paramMeta.key}, ${paramMeta.unit}`}
               yLabel="Плотность PDF"
               series={chartSeries}
@@ -635,19 +634,18 @@ export const StatDashboard: React.FC<StatDashboardProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#292929] bg-[#181818]">
-                {(resultMode === 'slots' ? slotResults : mskResults).map((row, idx) => {
-                  const label = 'slot' in row ? row.slot.name : row.msk;
-                  const s = row.stats;
+                {activeGroups.map((g, idx) => {
+                  const s = g.stats;
                   const yieldGood = s.yieldPct >= 90;
                   return (
-                    <tr key={label} className="hover:bg-[#222222]">
+                    <tr key={g.key} className="hover:bg-[#222222]">
                       <td className="px-2 py-1.5 text-[#888]">{idx + 1}</td>
                       <td className="px-2 py-1.5 font-sans font-medium flex items-center gap-2">
                         <span
                           className="w-2.5 h-2.5 rounded-xs inline-block shrink-0"
-                          style={{ backgroundColor: row.color }}
+                          style={{ backgroundColor: g.color }}
                         />
-                        <span>{label}</span>
+                        <span>{g.label}</span>
                       </td>
                       <td className="px-2 py-1.5 text-right">{s.max.toFixed(2)}</td>
                       <td className="px-2 py-1.5 text-right">{s.min.toFixed(2)}</td>
@@ -677,6 +675,13 @@ export const StatDashboard: React.FC<StatDashboardProps> = ({
                     </tr>
                   );
                 })}
+                {activeGroups.length === 0 && (
+                  <tr>
+                    <td colSpan={13} className="px-2 py-4 text-center text-[#777]">
+                      {loading ? 'Расчёт на сервере…' : 'Нет данных для выбранных фильтров'}
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

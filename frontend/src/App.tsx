@@ -269,15 +269,10 @@ export function App() {
 
         <main className="flex-1 min-w-0 min-h-0 overflow-auto bg-[#1b1b1b]">
           {activeModule === 'dashboard' && (
-            <StatDashboard records={records} specs={specs} onLog={addLog} />
+            <StatDashboard specs={specs} onLog={addLog} />
           )}
           {activeModule === 'graph' && (
-            <ResonatorGraphView
-              records={records}
-              specs={specs}
-              onLoadCsvSample={loadCsvIntoRecords}
-              onLog={addLog}
-            />
+            <ResonatorGraphView specs={specs} onLog={addLog} />
           )}
           {activeModule === 'archive' && (
             <ArchiveView

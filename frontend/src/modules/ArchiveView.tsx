@@ -1,86 +1,107 @@
-import React, { useMemo, useState } from 'react';
-import { Archive, Download, Search, Trash2, Eye } from 'lucide-react';
-import { ResonatorRecord, Specification } from '../types/morion';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Archive, Download, Search, Trash2, Eye, RotateCcw } from 'lucide-react';
+import { Specification } from '../types/morion';
+import {
+  ArchiveFilters,
+  ArchiveRecord,
+  ArchiveSearchResult,
+  CascadeOptions,
+  TempTableRecord,
+  archiveApi,
+} from '../api/archive';
 
 interface ArchiveViewProps {
-  records: ResonatorRecord[];
   specs: Specification[];
-  onDeleteRecords: (ids: number[]) => void;
   onLog: (module: string, msg: string, level?: 'info' | 'warn' | 'error' | 'success') => void;
 }
 
-export const ArchiveView: React.FC<ArchiveViewProps> = ({
-  records,
-  specs,
-  onDeleteRecords,
-  onLog,
-}) => {
-  const [source, setSource] = useState<'Все' | 'Основная' | 'Временная' | 'Архивная'>('Основная');
-  const [rtype, setRtype] = useState<string>('Все');
-  const [spc, setSpc] = useState<string>('Все');
-  const [msk, setMsk] = useState<string>('Все МСК');
-  const [dateFilter, setDateFilter] = useState<string>('Все даты');
+const SENTINELS = {
+  all: 'Все',
+  allMsk: 'Все МСК',
+  allDates: 'Все даты',
+  allFiles: 'Все файлы',
+};
+
+const PAGE_SIZE = 50;
+
+const defaultFilters: ArchiveFilters = {
+  source: 'Основная',
+  rtype: SENTINELS.all,
+  spc: SENTINELS.all,
+  msk: SENTINELS.allMsk,
+  date: SENTINELS.allDates,
+  file: SENTINELS.allFiles,
+  status: SENTINELS.all,
+};
+
+export const ArchiveView: React.FC<ArchiveViewProps> = ({ specs, onLog }) => {
+  const [filters, setFilters] = useState<ArchiveFilters>(defaultFilters);
   const [numberQuery, setNumberQuery] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<'Все' | 'Годен' | 'Брак'>('Все');
+  const [numbersInput, setNumbersInput] = useState<string>('');
+  const [options, setOptions] = useState<CascadeOptions | null>(null);
+  const [data, setData] = useState<ArchiveSearchResult | null>(null);
+  const [page, setPage] = useState<number>(1);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [inspectRow, setInspectRow] = useState<ResonatorRecord | null>(null);
+  const [inspectRow, setInspectRow] = useState<TempTableRecord | null>(null);
+  const [loading, setLoading] = useState<boolean>(false);
 
-  const sourceRows = useMemo(
-    () => (source === 'Все' ? records : records.filter((r) => r.source === source)),
-    [records, source]
-  );
+  /** Дебаунс ввода номеров — чтобы не дёргать сервер на каждый символ. */
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setNumbersInput(numberQuery.trim());
+      setPage(1);
+    }, 400);
+    return () => clearTimeout(t);
+  }, [numberQuery]);
 
-  const rtypes = useMemo(
-    () => ['Все', ...Array.from(new Set(sourceRows.map((r) => r.resonatorType)))],
-    [sourceRows]
-  );
+  /** Каскадные опции перезагружаются при смене любого уровня фильтра (ленивая загрузка). */
+  const reloadCascade = useCallback(async () => {
+    try {
+      const opts = await archiveApi.cascade(filters);
+      setOptions(opts);
+    } catch (e) {
+      onLog('Archive_View', `Каскад фильтров: ${(e as Error).message}`, 'error');
+    }
+  }, [filters, onLog]);
 
-  const spcList = useMemo(() => {
-    const base = rtype === 'Все' ? sourceRows : sourceRows.filter((r) => r.resonatorType === rtype);
-    return ['Все', ...Array.from(new Set(base.map((r) => r.spc)))];
-  }, [sourceRows, rtype]);
-
-  const mskList = useMemo(() => {
-    const base = sourceRows.filter(
-      (r) => (rtype === 'Все' || r.resonatorType === rtype) && (spc === 'Все' || r.spc === spc)
-    );
-    return ['Все МСК', ...Array.from(new Set(base.map((r) => r.msk)))];
-  }, [sourceRows, rtype, spc]);
-
-  const dateList = useMemo(() => {
-    const base = sourceRows.filter(
-      (r) =>
-        (rtype === 'Все' || r.resonatorType === rtype) &&
-        (spc === 'Все' || r.spc === spc) &&
-        (msk === 'Все МСК' || r.msk === msk)
-    );
-    return ['Все даты', ...Array.from(new Set(base.map((r) => r.date)))];
-  }, [sourceRows, rtype, spc, msk]);
-
-  const filtered = useMemo(() => {
-    const tokens = numberQuery
-      .split(/[\s,;]+/)
-      .map((t) => t.trim().toLowerCase())
-      .filter(Boolean);
-
-    return sourceRows.filter((r) => {
-      if (rtype !== 'Все' && r.resonatorType !== rtype) return false;
-      if (spc !== 'Все' && r.spc !== spc) return false;
-      if (msk !== 'Все МСК' && r.msk !== msk) return false;
-      if (dateFilter !== 'Все даты' && r.date !== dateFilter) return false;
-      if (statusFilter !== 'Все' && r.status !== statusFilter) return false;
-      if (tokens.length > 0) {
-        const hay = `${r.nRaw} ${r.measureId}`.toLowerCase();
-        if (!tokens.some((tok) => hay.includes(tok))) return false;
+  const reloadSearch = useCallback(
+    async (targetPage: number) => {
+      setLoading(true);
+      try {
+        const result = await archiveApi.search(
+          filters,
+          numbersInput,
+          targetPage,
+          PAGE_SIZE
+        );
+        setData(result);
+      } catch (e) {
+        onLog('Archive_View', `Поиск: ${(e as Error).message}`, 'error');
+      } finally {
+        setLoading(false);
       }
-      return true;
-    });
-  }, [sourceRows, rtype, spc, msk, dateFilter, statusFilter, numberQuery]);
+    },
+    [filters, numbersInput, onLog]
+  );
+
+  useEffect(() => {
+    void reloadCascade();
+  }, [reloadCascade]);
+
+  useEffect(() => {
+    void reloadSearch(page);
+  }, [reloadSearch, page]);
+
+  const setFilter = (patch: Partial<ArchiveFilters>) => {
+    setFilters((prev) => ({ ...prev, ...patch }));
+    setPage(1);
+    setSelectedIds([]);
+  };
 
   const activeSpecObj = useMemo(() => {
-    const targetSpc = spc !== 'Все' ? spc : filtered[0]?.spc;
+    const targetSpc = filters.spc !== SENTINELS.all ? filters.spc : data?.rows[0]?.spc;
     return specs.find((s) => s.name === targetSpc);
-  }, [specs, spc, filtered]);
+  }, [specs, filters.spc, data]);
 
   const toggleSelect = (id: number) => {
     setSelectedIds((prev) =>
@@ -88,47 +109,54 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     );
   };
 
-  const handleDeleteSelected = () => {
+  const handleDeleteSelected = async () => {
     if (selectedIds.length === 0) return;
-    onDeleteRecords(selectedIds);
-    onLog('Archive_View', `Удалено записей из архива: ${selectedIds.length}`, 'warn');
-    setSelectedIds([]);
+    try {
+      const result = await archiveApi.delete(selectedIds);
+      onLog('Archive_View', `Удалено записей из архива: ${result.deleted}`, 'warn');
+      setSelectedIds([]);
+      await reloadSearch(page);
+    } catch (e) {
+      onLog('Archive_View', `Удаление: ${(e as Error).message}`, 'error');
+    }
+  };
+
+  const handleRestoreLast = async () => {
+    try {
+      const log = await archiveApi.deletedLog(true);
+      if (log.entries.length === 0) {
+        onLog('Archive_View', 'Восстанавливать нечего — журнал удалений пуст', 'info');
+        return;
+      }
+      const target = log.entries[0];
+      await archiveApi.restore(target.id);
+      onLog('Archive_View', `Восстановлена запись ${target.n}`, 'success');
+      await reloadSearch(page);
+    } catch (e) {
+      onLog('Archive_View', `Восстановление: ${(e as Error).message}`, 'error');
+    }
+  };
+
+  const openTempTable = async (row: ArchiveRecord) => {
+    try {
+      const record = await archiveApi.tempTable(row.id);
+      setInspectRow(record);
+    } catch (e) {
+      onLog('Archive_View', `ТЧХ: ${(e as Error).message}`, 'error');
+    }
   };
 
   const exportCsv = () => {
-    const headers = ['ID', 'Measure_ID', 'Источник', 'Спецификация', 'МСК', 'Дата', 'Слот', 'Номер', 'Fr', 'R', 'C0', 'C1', 'L1', 'Q', 'Fptp', 'Mono', 'Статус'];
-    const lines = [
-      headers.join(';'),
-      ...filtered.map((r) =>
-        [
-          r.id,
-          r.measureId,
-          r.source,
-          r.spc,
-          r.msk,
-          r.date,
-          r.slotName,
-          r.nRaw,
-          r.Fr,
-          r.R,
-          r.C0,
-          r.C1,
-          r.L1,
-          r.Q,
-          r.Fptp,
-          r.Mono,
-          r.status,
-        ].join(';')
-      ),
-    ];
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
+    const url = archiveApi.exportUrl(filters, numbersInput);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Archive_Export_${spc === 'Все' ? 'All' : spc}.csv`;
+    a.download = `Archive_Export_${filters.spc === SENTINELS.all ? 'All' : filters.spc}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
-    onLog('Archive_View', `Экспорт архива (${filtered.length} строк)`, 'success');
+    onLog(
+      'Archive_View',
+      `Экспорт архива (${data?.total ?? 0} строк) — ${filters.spc === SENTINELS.all ? 'All' : filters.spc}`,
+      'success'
+    );
   };
 
   return (
@@ -140,7 +168,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             <Archive className="w-4 h-4 text-[#87cefa]" />
             <span>Архив БД — Каскадный поиск</span>
             <span className="text-[11px] font-mono-tech text-[#9e9e9e]">
-              (найдено: {filtered.length})
+              (найдено: {data?.total ?? 0}{loading ? ' …' : ''})
             </span>
           </div>
 
@@ -157,6 +185,15 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             )}
             <button
               type="button"
+              onClick={handleRestoreLast}
+              title="Восстановить последнюю удалённую запись (журнал удалений)"
+              className="flex items-center gap-1 px-2.5 py-1 text-xs rounded bg-[#2e2e2e] hover:bg-[#3a3a3a] border border-[#444] text-[#c8c8c8] cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Восстановить</span>
+            </button>
+            <button
+              type="button"
               onClick={exportCsv}
               className="flex items-center gap-1.5 px-2.5 py-1 text-xs rounded bg-[#38bd71]/20 hover:bg-[#38bd71]/30 border border-[#38bd71]/40 text-[#9cf2be] cursor-pointer"
             >
@@ -170,11 +207,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           <div>
             <label className="block text-[11px] text-[#9e9e9e] mb-0.5">Таблица-источник</label>
             <select
-              value={source}
-              onChange={(e) => setSource(e.target.value as typeof source)}
+              value={filters.source}
+              onChange={(e) => setFilter({ source: e.target.value })}
               className="w-full bg-[#2a2a2a] border border-[#444] rounded px-2 py-1 text-xs"
             >
-              {['Основная', 'Временная', 'Архивная', 'Все'].map((s) => (
+              {(options?.sources ?? ['Основная', 'Временная', 'Архивная', 'Все']).map((s) => (
                 <option key={s} value={s}>{s}</option>
               ))}
             </select>
@@ -183,15 +220,13 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           <div>
             <label className="block text-[11px] text-[#9e9e9e] mb-0.5">Тип резонатора</label>
             <select
-              value={rtype}
-              onChange={(e) => {
-                setRtype(e.target.value);
-                setSpc('Все');
-                setMsk('Все МСК');
-              }}
+              value={filters.rtype}
+              onChange={(e) =>
+                setFilter({ rtype: e.target.value, spc: SENTINELS.all, msk: SENTINELS.allMsk, date: SENTINELS.allDates })
+              }
               className="w-full bg-[#2a2a2a] border border-[#444] rounded px-2 py-1 text-xs"
             >
-              {rtypes.map((t) => (
+              {[SENTINELS.all, ...(options?.types ?? [])].map((t) => (
                 <option key={t} value={t}>{t}</option>
               ))}
             </select>
@@ -200,14 +235,13 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           <div>
             <label className="block text-[11px] text-[#9e9e9e] mb-0.5">Спецификация</label>
             <select
-              value={spc}
-              onChange={(e) => {
-                setSpc(e.target.value);
-                setMsk('Все МСК');
-              }}
+              value={filters.spc}
+              onChange={(e) =>
+                setFilter({ spc: e.target.value, msk: SENTINELS.allMsk, date: SENTINELS.allDates })
+              }
               className="w-full bg-[#2a2a2a] border border-[#444] rounded px-2 py-1 text-xs"
             >
-              {spcList.map((s) => (
+              {[SENTINELS.all, ...(options?.specs ?? [])].map((s) => (
                 <option key={s} value={s}>{s}</option>
               ))}
             </select>
@@ -216,11 +250,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           <div>
             <label className="block text-[11px] text-[#9e9e9e] mb-0.5">МСК</label>
             <select
-              value={msk}
-              onChange={(e) => setMsk(e.target.value)}
-              className="w-full bg-[#2a2a2a] border border-[#444] rounded px-2 py-1 text-xs"
+              value={filters.msk}
+              onChange={(e) => setFilter({ msk: e.target.value, date: SENTINELS.allDates })}
+              className="w-full bg-[#2a2a2a] border border-[#444] rounded px-2 py-1 text-xs font-mono-tech"
             >
-              {mskList.map((m) => (
+              {[SENTINELS.allMsk, ...(options?.msks ?? [])].map((m) => (
                 <option key={m} value={m}>{m}</option>
               ))}
             </select>
@@ -229,11 +263,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           <div>
             <label className="block text-[11px] text-[#9e9e9e] mb-0.5">Дата</label>
             <select
-              value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value)}
+              value={filters.date}
+              onChange={(e) => setFilter({ date: e.target.value })}
               className="w-full bg-[#2a2a2a] border border-[#444] rounded px-2 py-1 text-xs"
             >
-              {dateList.map((d) => (
+              {[SENTINELS.allDates, ...(options?.dates ?? [])].map((d) => (
                 <option key={d} value={d}>{d}</option>
               ))}
             </select>
@@ -242,11 +276,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           <div>
             <label className="block text-[11px] text-[#9e9e9e] mb-0.5">Статус</label>
             <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+              value={filters.status}
+              onChange={(e) => setFilter({ status: e.target.value })}
               className="w-full bg-[#2a2a2a] border border-[#444] rounded px-2 py-1 text-xs"
             >
-              <option value="Все">Все</option>
+              <option value={SENTINELS.all}>Все</option>
               <option value="Годен">Годен</option>
               <option value="Брак">Брак</option>
             </select>
@@ -260,7 +294,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 type="text"
                 value={numberQuery}
                 onChange={(e) => setNumberQuery(e.target.value)}
-                placeholder="826-88-001..."
+                placeholder="826-88-001, JN4450-JN4460"
                 className="w-full bg-[#1a1a1a] border border-[#444] rounded pl-7 pr-2 py-1 text-xs font-mono-tech"
               />
             </div>
@@ -292,9 +326,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               <th className="px-2 py-1.5 border-b border-[#3a3a3a] text-center">
                 <input
                   type="checkbox"
-                  checked={filtered.length > 0 && selectedIds.length === filtered.length}
+                  checked={(data?.rows.length ?? 0) > 0 && selectedIds.length === data?.rows.length}
                   onChange={(e) =>
-                    setSelectedIds(e.target.checked ? filtered.map((r) => r.id) : [])
+                    setSelectedIds(e.target.checked ? (data?.rows ?? []).map((r) => r.id) : [])
                   }
                 />
               </th>
@@ -315,7 +349,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-[#282828] bg-[#181818]">
-            {filtered.map((r) => (
+            {(data?.rows ?? []).map((r) => (
               <tr key={r.id} className="hover:bg-[#222222]">
                 <td className="px-2 py-1 text-center">
                   <input
@@ -351,7 +385,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 <td className="px-2 py-1 text-center">
                   <button
                     type="button"
-                    onClick={() => setInspectRow(r)}
+                    onClick={() => void openTempTable(r)}
                     className="p-0.5 text-[#87cefa] hover:text-white cursor-pointer"
                     title="Просмотр точек ТЧХ"
                   >
@@ -360,9 +394,41 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 </td>
               </tr>
             ))}
+            {(data?.rows.length ?? 0) === 0 && (
+              <tr>
+                <td colSpan={15} className="p-6 text-center font-sans text-[#777]">
+                  Нет записей по выбранным фильтрам
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </section>
+
+      {/* Pagination Bar */}
+      <div className="flex items-center justify-between bg-[#212121] border border-[#3a3a3a] rounded px-2.5 py-1.5 text-xs">
+        <span className="font-mono-tech text-[#9e9e9e]">
+          Всего {data?.total ?? 0} · страница {data?.page ?? 1} из {data?.pages ?? 1}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={(data?.page ?? 1) <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="px-2 py-0.5 bg-[#2a2a2a] border border-[#444] rounded disabled:opacity-40 cursor-pointer disabled:cursor-default"
+          >
+            ← Назад
+          </button>
+          <button
+            type="button"
+            disabled={(data?.page ?? 1) >= (data?.pages ?? 1)}
+            onClick={() => setPage((p) => p + 1)}
+            className="px-2 py-0.5 bg-[#2a2a2a] border border-[#444] rounded disabled:opacity-40 cursor-pointer disabled:cursor-default"
+          >
+            Вперёд →
+          </button>
+        </div>
+      </div>
 
       {/* Temperature Points Quick Modal */}
       {inspectRow && (
@@ -394,7 +460,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#2b2b2b] bg-[#181818]">
-                  {inspectRow.tempCurve.map((pt) => (
+                  {inspectRow.points.map((pt) => (
                     <tr key={pt.temp}>
                       <td className="px-2 py-1 text-right text-[#87cefa]">{pt.temp}</td>
                       <td className="px-2 py-1 text-right">{pt.fPpm.toFixed(3)}</td>

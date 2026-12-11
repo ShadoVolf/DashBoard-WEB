@@ -13,7 +13,18 @@
 
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Boolean, Float, Integer, String
+from datetime import datetime
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    Integer,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Base
@@ -110,3 +121,49 @@ class PsidataTemp(Base):
     rb: Mapped[float] = mapped_column("Rb", Float, default=0.0)
     l1: Mapped[float] = mapped_column("L", Float, default=0.0)
     file: Mapped[str] = mapped_column("File", String(255), default="")
+
+
+class PsidataActionsLog(Base):
+    """Журнал действий пользователя в архиве (порт `psidata_actions_log`,
+    Archive_View/Archive_ActionsLog.py)."""
+
+    __tablename__ = "psidata_actions_log"
+
+    id: Mapped[int] = mapped_column(PK_BIGINT, primary_key=True, autoincrement=True)
+    action: Mapped[str] = mapped_column("action", String(32), index=True)  # delete/restore/export
+    source_table: Mapped[str] = mapped_column("source_table", String(64), default="psidata")
+    target_table: Mapped[str] = mapped_column("target_table", String(64), default="")
+    msk: Mapped[str | None] = mapped_column("msk", String(50), nullable=True)
+    measure_id: Mapped[int | None] = mapped_column("measure_id", Integer, nullable=True)
+    n_numbers: Mapped[str] = mapped_column("n_numbers", String(500), default="")  # список номеров
+    rows_main: Mapped[int] = mapped_column("rows_main", Integer, default=0)
+    rows_temp: Mapped[int] = mapped_column("rows_temp", Integer, default=0)
+    operator: Mapped[str] = mapped_column("operator", String(128), default="")
+    action_date: Mapped[datetime] = mapped_column(
+        "action_date", DateTime, server_default=func.current_timestamp(), index=True
+    )
+    status: Mapped[str] = mapped_column("status", String(32), default="completed")
+    restored: Mapped[bool] = mapped_column("restored", Boolean, default=False)
+    restored_at: Mapped[datetime | None] = mapped_column("restored_at", DateTime, nullable=True)
+    restored_by: Mapped[str | None] = mapped_column("restored_by", String(128), nullable=True)
+    notes: Mapped[str] = mapped_column("notes", Text, default="")
+
+
+class PsidataDeletedLog(Base):
+    """Журнал удалённых резонаторов с JSON-снимком строк (порт `psidata_deleted_resonators_log`,
+    Archive_View/Archive_Delete.py) — обеспечивает восстановление."""
+
+    __tablename__ = "psidata_deleted_resonators_log"
+
+    id: Mapped[int] = mapped_column(PK_BIGINT, primary_key=True, autoincrement=True)
+    measure_id: Mapped[int | None] = mapped_column("measure_id", Integer, nullable=True, index=True)
+    msk: Mapped[str] = mapped_column("msk", String(64), default="")
+    n_number: Mapped[str] = mapped_column("n_number", String(64), default="", index=True)
+    operator: Mapped[str] = mapped_column("operator", String(128), default="")
+    deleted_at: Mapped[datetime] = mapped_column(
+        "deleted_at", DateTime, server_default=func.current_timestamp()
+    )
+    restored: Mapped[bool] = mapped_column("restored", Boolean, default=False)
+    restored_at: Mapped[datetime | None] = mapped_column("restored_at", DateTime, nullable=True)
+    restored_by: Mapped[str | None] = mapped_column("restored_by", String(128), nullable=True)
+    row_data: Mapped[str] = mapped_column("row_data", Text, default="")  # JSON полных исходных строк

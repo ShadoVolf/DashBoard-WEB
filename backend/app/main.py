@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import db
 from .config import BASE_DIR, SETTINGS
-from .routers import auth, health, specs, stats, tchx
+from .routers import archive, auth, health, pairs, protocols, specs, stats, tchx
 from .services import auth_service, seeds
 
 log = logging.getLogger("dashboard.main")
@@ -109,6 +109,9 @@ def create_app() -> FastAPI:
     app.include_router(specs.router, prefix="/api")
     app.include_router(stats.router, prefix="/api")
     app.include_router(tchx.router, prefix="/api")
+    app.include_router(archive.router, prefix="/api")
+    app.include_router(protocols.router, prefix="/api")
+    app.include_router(pairs.router, prefix="/api")
 
     # Собранный фронтенд (vite build → frontend/dist) отдаётся тем же процессом
     dist_dir = BASE_DIR.parent / "frontend" / "dist"

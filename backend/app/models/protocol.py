@@ -52,6 +52,57 @@ class PsiMeasureProtokolId(Base):
     make_date1: Mapped[str] = mapped_column("MakeDate1", String(50), default="")
 
 
+class PsiProtokolArchive(Base):
+    """Снапшот строк протокола (порт `psi_protokol_archive`).
+
+    Полная копия строки psidata на момент включения в протокол + Measure_Protokol_ID;
+    повторная печать читает отсюда, а не из psidata (Protocol_Data.py).
+    Веб-версия фиксирует те же числовые колонки, что Psidata.
+    """
+
+    __tablename__ = "psi_protokol_archive"
+
+    id: Mapped[int] = mapped_column(PK_BIGINT, primary_key=True, autoincrement=True)
+    measure_protokol_id: Mapped[int] = mapped_column("Measure_Protokol_ID", Integer, index=True)
+    measure_id: Mapped[int] = mapped_column("Measure_ID", Integer, index=True)
+    n: Mapped[str] = mapped_column("N", String(64), default="", index=True)
+    msk: Mapped[str] = mapped_column("MSK", String(64), default="")
+    spc: Mapped[str] = mapped_column("Spc", String(255), default="")
+    date: Mapped[str] = mapped_column("Date", String(50), default="")
+    file: Mapped[str] = mapped_column("File", String(255), default="")
+
+    f: Mapped[float] = mapped_column("F", Float, default=0.0)
+    fs_ppm: Mapped[float] = mapped_column("Fs_Ppm", Float, default=0.0)
+    fl_ppm: Mapped[float] = mapped_column("FL_Ppm", Float, default=0.0)
+    fmax: Mapped[float] = mapped_column("Fmax", Float, default=0.0)
+    fmin: Mapped[float] = mapped_column("Fmin", Float, default=0.0)
+    fptp: Mapped[float] = mapped_column("Fptp", Float, default=0.0)
+    slope: Mapped[float] = mapped_column("Slope", Float, default=0.0)
+    mono: Mapped[float] = mapped_column("Mono", Float, default=0.0)
+    mono_t: Mapped[float] = mapped_column("MonoT", Float, default=0.0)
+    turn_over: Mapped[float] = mapped_column("TurnOver_1", Float, default=0.0)
+    r: Mapped[float] = mapped_column("R", Float, default=0.0)
+    q: Mapped[float] = mapped_column("Q", Float, default=0.0)
+    c0: Mapped[float] = mapped_column("C0", Float, default=0.0)
+    cq: Mapped[float] = mapped_column("Cq", Float, default=0.0)
+    l1: Mapped[float] = mapped_column("L", Float, default=0.0)
+    rb: Mapped[float] = mapped_column("Rb", Float, default=0.0)
+    rc_rb: Mapped[float] = mapped_column("Rc_Rb", Float, default=0.0)
+    extr_1: Mapped[float] = mapped_column("extr_1", Float, default=0.0)
+    extr_2: Mapped[float] = mapped_column("extr_2", Float, default=0.0)
+    spur: Mapped[float] = mapped_column("Spur", Float, default=0.0)
+
+    def from_psidata(self, row) -> PsiProtokolArchive:
+        """Копия значимых колонок строки Psidata (INSERT IGNORE-аналог _insert_df_ignore)."""
+        for col in (
+            "measure_id", "n", "msk", "spc", "date", "file", "f", "fs_ppm", "fl_ppm",
+            "fmax", "fmin", "fptp", "slope", "mono", "mono_t", "turn_over", "r", "q",
+            "c0", "cq", "l1", "rb", "rc_rb", "extr_1", "extr_2", "spur",
+        ):
+            setattr(self, col, getattr(row, col))
+        return self
+
+
 class ResonatorPairsPool(Base):
     """Пул свободных резонаторов для подбора пар (`resonator_pairs_pool`)."""
 

@@ -27,7 +27,7 @@ SLOT_NAME_BY_ID = {s["id"]: s["name"] for s in MEASURE_SLOTS}
 
 SOURCES = ("Все", "Основная", "Временная", "Архивная")
 
-# Скалярный параметр анализа → колонка psidata
+# Скалярный параметр анализа → атрибут Psidata (в скобках — имя колонки БД)
 PARAM_COLUMNS: dict[str, str] = {
     "Fr": "f",
     "Fs": "fs_ppm",
@@ -35,7 +35,7 @@ PARAM_COLUMNS: dict[str, str] = {
     "R": "r",
     "C0": "c0",
     "C1": "cq",
-    "L1": "l",
+    "L1": "l1",
     "Q": "q",
     "Mono": "mono",
     "RcRb": "rc_rb",

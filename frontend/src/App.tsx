@@ -1,19 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ConsoleEntry,
-  MatchedPair,
   ModuleId,
-  PairPoolItem,
-  ProtocolRecord,
   ResonatorRecord,
   Specification,
   SpecLogEntry,
   UserAccount,
 } from './types/morion';
 import {
-  buildPairPoolFromRecords,
   buildSeededMeasurements,
-  INITIAL_PROTOCOLS,
   loadDebugCsvResonators,
 } from './data/mockDatabase';
 import { authApi, toAccount } from './api/auth';
@@ -44,13 +39,11 @@ export function App() {
   const [showConsole, setShowConsole] = useState<boolean>(false);
 
   // Спецификации и журнал приходят с backend (/api/specs); сессия — в cookie.
+  // Записи измерений (mock) пока используются модулями измерений и ассистентом (этап 7);
+  // архив, протоколы и пары (этапы 5–6) читают psidata напрямую с сервера.
   const [specs, setSpecs] = useState<Specification[]>([]);
   const [specLogs, setSpecLogs] = useState<SpecLogEntry[]>([]);
   const [records, setRecords] = useState<ResonatorRecord[]>(() => buildSeededMeasurements());
-  const [protocols, setProtocols] = useState<ProtocolRecord[]>(INITIAL_PROTOCOLS);
-  const [pairPool, setPairPool] = useState<PairPoolItem[]>(() =>
-    buildPairPoolFromRecords(buildSeededMeasurements())
-  );
 
   const [consoleEntries, setConsoleEntries] = useState<ConsoleEntry[]>([
     {
@@ -193,31 +186,6 @@ export function App() {
     addLog('Authorization', 'Сессия завершена', 'info');
   };
 
-  const handleDeleteRecords = (ids: number[]) => {
-    const idSet = new Set(ids);
-    setRecords((prev) => prev.filter((r) => !idSet.has(r.id)));
-  };
-
-  const handleCommitPairs = (pairs: MatchedPair[]) => {
-    const usedIds = new Set<number>();
-    for (const p of pairs) {
-      usedIds.add(p.poolId1);
-      usedIds.add(p.poolId2);
-    }
-    setPairPool((prev) =>
-      prev.map((item) => (usedIds.has(item.id) ? { ...item, status: 'paired' } : item))
-    );
-    addLog(
-      'Resonator_Pairs',
-      `Зафиксировано пар: ${pairs.length} (${usedIds.size} резонаторов помечены как paired)`,
-      'success'
-    );
-  };
-
-  const handleResetPool = () => {
-    setPairPool(buildPairPoolFromRecords(records));
-  };
-
   const handleAddVirtualBatch = (newRows: ResonatorRecord[]) => {
     setRecords((prev) => [...newRows, ...prev]);
   };
@@ -275,12 +243,7 @@ export function App() {
             <ResonatorGraphView specs={specs} onLog={addLog} />
           )}
           {activeModule === 'archive' && (
-            <ArchiveView
-              records={records}
-              specs={specs}
-              onDeleteRecords={handleDeleteRecords}
-              onLog={addLog}
-            />
+            <ArchiveView specs={specs} onLog={addLog} />
           )}
           {activeModule === 'spec_editor' && (
             <SpecEditorView
@@ -293,23 +256,10 @@ export function App() {
             />
           )}
           {activeModule === 'protocols' && (
-            <ProtocolManagerView
-              records={records}
-              specs={specs}
-              protocols={protocols}
-              currentUser={currentUser}
-              onCreateProtocol={(p) => setProtocols((prev) => [p, ...prev])}
-              onLog={addLog}
-            />
+            <ProtocolManagerView specs={specs} currentUser={currentUser} onLog={addLog} />
           )}
           {activeModule === 'pairs' && (
-            <ResonatorPairsView
-              pool={pairPool}
-              specs={specs}
-              onCommitPairs={handleCommitPairs}
-              onResetPool={handleResetPool}
-              onLog={addLog}
-            />
+            <ResonatorPairsView specs={specs} onLog={addLog} />
           )}
           {(activeModule === 'measure_elec' ||
             activeModule === 'freq_measure' ||

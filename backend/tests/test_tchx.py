@@ -55,7 +55,7 @@ def test_analyze_exact_polynomial(logged_client: TestClient):
     assert resp.status_code == 200
     result = resp.json()["results"][0]
     expected = [0.000097, -0.0075, -0.42, 0.4]
-    for got, want in zip(result["coeffs"], expected):
+    for got, want in zip(result["coeffs"], expected, strict=False):
         assert math.isclose(got, want, rel_tol=1e-7, abs_tol=1e-9)
     # идеальный полином: монотонность и скачки ~0
     assert abs(result["mono"]["delta"]) < 1e-6

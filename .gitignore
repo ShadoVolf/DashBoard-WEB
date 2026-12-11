@@ -23,8 +23,9 @@ npm-debug.log*
 .env.local
 .env.*.local
 
-# Local data (SQLite-фолбэк, отчёты)
-data/
+# Local data (SQLite-фолбэк, отчёты) — только каталоги данных, не исходники
+/backend/data/
+/data/
 reports/
 *.db
 *.sqlite
